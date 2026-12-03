@@ -1,0 +1,31 @@
+name: deps-scratch
+on:
+  push:
+    branches: [scratch/deps-update]
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+      - name: Update every module
+        shell: bash
+        run: |
+          go version
+          go mod edit -toolchain="$(go env GOVERSION)"
+          go get -u ./...
+          go get -u -t ./...
+          go mod tidy
+          go list -m -u all | grep '\[' || echo "everything up to date"
+          go build ./... && go vet ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gomod
+          path: |
+            go.mod
+            go.sum
