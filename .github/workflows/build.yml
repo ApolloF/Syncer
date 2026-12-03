@@ -18,12 +18,12 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.x' # latest patch: releases ship Go's security fixes
+          go-version: '1.27.x' # latest patch: releases ship Go's security fixes
           check-latest: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -99,7 +99,7 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.x'
+          go-version: '1.27.x'
           check-latest: true
           cache: false # this job holds the signing key; no restored cache may run in it
 
@@ -141,7 +141,7 @@ jobs:
       - name: Draft release
         # A draft: the owner smoke-tests the assets and publishes by hand (see
         # RELEASING.md). A tag with a "-" (v1.2.0-rc1) is a pre-release.
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
