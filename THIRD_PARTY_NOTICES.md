@@ -9,32 +9,32 @@ Not included, but used at runtime:
 
 | Component | Version | License |
 |---|---|---|
-| Go standard library | go1.26.11 | BSD-3-Clause |
+| Go standard library | go1.27.4 | BSD-3-Clause |
 | git.sr.ht/~jackmordaunt/go-toast/v2 | v2.0.3 | MIT |
-| github.com/ApolloF/gamekit | v0.2.0 | MIT |
+| github.com/ApolloF/gamekit | v0.2.2 | MIT |
 | github.com/bep/debounce | v1.2.1 | MIT |
 | github.com/energye/systray | v1.0.3 | Apache-2.0 |
 | github.com/gabriel-vasile/mimetype | v1.4.16 | MIT |
 | github.com/go-ole/go-ole | v1.3.0 | MIT |
-| github.com/golang/snappy | v0.0.4 | BSD-3-Clause |
+| github.com/golang/snappy | v1.0.0 | BSD-3-Clause |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
 | github.com/leaanthony/go-ansi-parser | v1.6.1 | MIT |
 | github.com/leaanthony/slicer | v1.6.0 | MIT |
 | github.com/leaanthony/u | v1.1.1 | MIT |
-| github.com/Microsoft/go-winio | v0.6.2 | MIT |
+| github.com/Microsoft/go-winio | v0.6.4 | MIT |
 | github.com/pkg/browser | v0.0.0-20240102092130-5ac0b6a4141c | BSD-2-Clause |
 | github.com/pkg/errors | v0.9.1 | BSD-2-Clause |
 | github.com/rivo/uniseg | v0.4.7 | MIT |
-| github.com/samber/lo | v1.49.1 | MIT |
+| github.com/samber/lo | v1.53.0 | MIT |
 | github.com/skip2/go-qrcode | v0.0.0-20200617195104-da1b6568686e | MIT |
 | github.com/syndtr/goleveldb | v1.0.1-0.20220721030215-126854af5e6d | BSD-2-Clause |
 | github.com/tkrajina/go-reflector | v0.5.8 | Apache-2.0 |
-| github.com/wailsapp/go-webview2 | v1.0.22 | MIT |
+| github.com/wailsapp/go-webview2 | v1.0.23 | MIT |
 | github.com/wailsapp/wails/v2 | v2.17.1 | MIT |
 | golang.org/x/net | v0.63.0 | BSD-3-Clause |
 | golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause |
-| svelte (user interface) | 5.59.1 | MIT |
+| svelte (user interface) | 5.60.0 | MIT |
 
 ## Go standard library
 
