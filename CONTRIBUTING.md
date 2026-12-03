@@ -26,7 +26,7 @@ Thanks for helping. Syncer is a one-person project, so small, focused changes ge
 
 ## Build and layout
 
-Requirements: Go 1.26+, Node 22+, [Wails v2](https://wails.io) (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0`).
+Requirements: Go 1.26+, Node 22+, [Wails v2](https://wails.io) (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1`).
 
 ```bash
 wails dev          # live-reloading app
