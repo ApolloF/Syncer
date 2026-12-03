@@ -41,7 +41,7 @@
   } from '../../wailsjs/go/app/App'
   import type { conflict, store, mods } from '../../wailsjs/go/models'
 
-  // The same page lists either the games or, with "Find installed mods" on,
+  // The same page lists either the games or, with mod support on,
   // the mod folders (the Mods page), grouped by game.
   let { mode = 'games' }: { mode?: 'games' | 'mods' } = $props()
   const modsPage = $derived(mode === 'mods')
@@ -144,7 +144,7 @@
   let cloudAsk = $state<{ name: string; go: () => void; ubisoft: boolean } | null>(null)
 
   const o = $derived(ui.overview)
-  // Mod folders have their own page while "Find installed mods" is on.
+  // Mod folders have their own page while mod support is on.
   const hideMods = $derived(!modsPage && (!modsAvailable(o) || !!o?.settings.findMods))
   const showCloud = $derived(o?.settings.showSteamCloud ?? false)
   const autoOn = $derived(o?.settings.autoAdd ?? true)
@@ -871,7 +871,7 @@
     {:else if a.reason === 'copy'}<span class="pill" title="An emulator's copy of saves the game also keeps in its own save folder, so it isn't added here on its own.">Copy of saves</span>
     {:else if a.reason === 'pending'}<span class="pill" title="Nothing stops it from syncing here; it starts once syncing runs (it may be paused).">Not synced yet</span>
     {:else if a.reason === 'ask'}<span class="pill warn" title="Sync it here only if you know what it is.">Waiting for your OK</span>
-    {:else if a.reason === 'mods-off'}<span class="pill" title="Turn on “Find installed mods” in Settings to sync mod folders on this PC.">Mods off here</span>
+    {:else if a.reason === 'mods-off'}<span class="pill" title="Turn on mod support in Settings to sync mod folders on this PC.">Mods off here</span>
     {:else if a.reason === 'mods-experimental-off'}<span class="pill" title="Turn on “Sync deployed mods in the game folder” in Settings to receive deployed mods on this PC.">Experimental option off</span>
     {:else if a.reason === 'mod-game-missing'}<span class="pill warn" title="Vortex on this PC doesn't manage this game yet. Add the game in Vortex here (with its default or your own mods folder), then it can sync.">Not in Vortex here</span>
     {:else if a.reason === 'mod-vortex-here'}<span class="pill warn" title="Vortex on this PC deploys this game's mods itself. Receiving deployed mods too would mix two deployments in the game's folder.">Vortex deploys here</span>

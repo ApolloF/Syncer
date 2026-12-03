@@ -70,8 +70,8 @@ jobs:
           "SYNCER_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build
-        # The public release: no build tags, so no mods, Google sign-in or
-        # launcher integration, and no Google OAuth client. The personal build
+        # The public release: no build tags, so no Google sign-in and no Google
+        # OAuth client. Mods (off by default) and the launcher API are settings. The personal build
         # (wails build -tags personal) is made locally, with GDRIVE_CLIENT_ID /
         # GDRIVE_CLIENT_SECRET passed as -X main.gdriveClientID / gdriveClientSecret.
         run: wails build -clean -nsis -trimpath -ldflags "-s -w -X main.version=$env:SYNCER_VERSION"

@@ -863,29 +863,71 @@ func (b appBackend) open() error {
 
 func launcherGamesFile() string { return filepath.Join(paths.AppDir(), "launcher-games.json") }
 
+// apiToggled wakes serveAPI when the setting that allows the launcher API
+// changes (see kickAPI).
+var apiToggled = make(chan struct{}, 1)
+
+// kickAPI tells serveAPI to look at the setting again now.
+func kickAPI() {
+	select {
+	case apiToggled <- struct{}{}:
+	default:
+	}
+}
+
 // serveAPI serves the launcher API for the Syncer window until ctx ends.
 // While the --api helper holds the pipe, it tries again every few seconds.
+// While the user has turned the API off (Settings → Launchers) it doesn't
+// serve, and it stops serving when they turn it off.
 func serveAPI(ctx context.Context, a *App) {
 	if !features.Launchers {
 		return
 	}
-	for {
-		ln, err := listenAPI(apiPipe)
-		if err == nil {
-			s := newAPIServer(appBackend{a: a, window: true}, ln, launcherGamesFile())
-			go func() {
-				<-ctx.Done()
-				ln.Close()
-			}()
-			logx.Printf("api: serving %s", apiPipe)
-			s.serve()
-			return
-		}
+	wait := func(d time.Duration) bool {
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(5 * time.Second):
+			return false
+		case <-apiToggled:
+		case <-time.After(d):
 		}
+		return true
+	}
+	for ctx.Err() == nil {
+		if !launcherAPIOn(store.LoadSettings()) {
+			if !wait(time.Minute) {
+				return
+			}
+			continue
+		}
+		ln, err := listenAPI(apiPipe)
+		if err != nil {
+			if !wait(5 * time.Second) {
+				return
+			}
+			continue
+		}
+		s := newAPIServer(appBackend{a: a, window: true}, ln, launcherGamesFile())
+		stopped := make(chan struct{})
+		go func() {
+			defer ln.Close()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-stopped:
+					return
+				case <-apiToggled:
+				case <-time.After(time.Minute):
+				}
+				if !launcherAPIOn(store.LoadSettings()) {
+					logx.Printf("api: turned off")
+					return
+				}
+			}
+		}()
+		logx.Printf("api: serving %s", apiPipe)
+		s.serve() // until the listener closes
+		close(stopped)
 	}
 }
 
@@ -893,7 +935,7 @@ func serveAPI(ctx context.Context, a *App) {
 // launcher that needs Syncer while its window isn't open. It exits after a
 // minute without connections, or right away when Syncer already serves it.
 func runAPI() {
-	if !features.Launchers {
+	if !launcherAPIOn(store.LoadSettings()) {
 		return // exit 0 and no pipe: a launcher sees the same as with no Syncer running, and carries on
 	}
 	defer logx.RecoverExit("launcher API helper")

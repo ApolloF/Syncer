@@ -18,7 +18,7 @@ Syncer isn't code-signed yet, so Windows SmartScreen may warn the first time: cl
 
 **Syncthing won't install?** The one-click install needs `winget`, which comes with current Windows 10 and 11. If it isn't available, Syncer shows an error with a link to [install Syncthing by hand](https://syncthing.net/downloads/). Syncer finds it once it's installed.
 
-**Updating from 0.x?** If your backup used *Sign in with Google*, Syncer asks you to choose a backup folder (you get a one-time notification). Your old backup in Google Drive stays where it is. Mod folders you synced are paused and left as they are, with a one-time notice.
+**Updating from 0.x?** If your backup used *Sign in with Google*, Syncer asks you to choose a backup folder (you get a one-time notification). Your old backup in Google Drive stays where it is. Mod folders you synced are paused and left as they are, with a one-time notice, until you turn on *Settings → Mods → Mod support*.
 
 ## Questions
 

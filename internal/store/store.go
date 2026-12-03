@@ -54,6 +54,9 @@ type Settings struct {
 	NoCloudPull bool `json:"noCloudPull"`
 	// NoHoldWhilePlaying: keep syncing while a game runs (see session.go).
 	NoHoldWhilePlaying bool `json:"noHoldWhilePlaying"`
+	// NoLauncherAPI: don't let game launchers (Seaglass) use Syncer's local
+	// API (see api.go). A launcher's data folders Syncer already syncs stay.
+	NoLauncherAPI bool `json:"noLauncherAPI"`
 
 	// Exclude lists, per save folder (keyed like Dismissed, so it survives a
 	// game switching between synced and backup-only), file patterns that are

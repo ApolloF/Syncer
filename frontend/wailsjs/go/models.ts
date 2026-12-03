@@ -1518,6 +1518,7 @@ export namespace store {
 	    noAutoUpdate: boolean;
 	    noCloudPull: boolean;
 	    noHoldWhilePlaying: boolean;
+	    noLauncherAPI: boolean;
 	    exclude?: Record<string, Array<string>>;
 	    findMods: boolean;
 	    autoAddMods: boolean;
@@ -1562,6 +1563,7 @@ export namespace store {
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.noCloudPull = source["noCloudPull"];
 	        this.noHoldWhilePlaying = source["noHoldWhilePlaying"];
+	        this.noLauncherAPI = source["noLauncherAPI"];
 	        this.exclude = source["exclude"];
 	        this.findMods = source["findMods"];
 	        this.autoAddMods = source["autoAddMods"];

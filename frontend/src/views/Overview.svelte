@@ -22,7 +22,7 @@
     if (!o) return []
     const s: { key: string; title: string; text: string; action?: string; icon: string }[] = []
     if (o.notices?.includes('modsFrozen'))
-      s.push({ key: 'notice:modsFrozen', icon: 'alert', title: 'Mod syncing is gone', text: "Mod syncing isn't part of Syncer anymore. Your mod folders were paused and left as they are.", action: 'OK' })
+      s.push({ key: 'notice:modsFrozen', icon: 'alert', title: 'Mod support is off', text: 'Your mod folders are paused and left as they are. Turn on mod support under Settings → Mods to sync them again.', action: 'OK' })
     if (o.paused)
       s.push({ key: 'paused', icon: 'pause', title: `Paused until ${pausedUntil(o.settings.pausedUntil)}`, text: 'Syncing and automatic backups are paused on this PC. They pick up again on their own.', action: 'Resume now' })
     const ahead = o.versionGaps?.find((g) => g.gap === 'newer')

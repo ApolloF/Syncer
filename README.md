@@ -19,6 +19,7 @@
 - Syncs saves between your PCs with [Syncthing](https://syncthing.net), straight from PC to PC, end-to-end encrypted.
 - Never overwrites a save behind your back: when two PCs changed the same save, you pick which one to keep.
 - Leaves what Steam Cloud, OneDrive and Ubisoft Connect already sync to them, and holds syncing while a game runs.
+- Optional: syncs the mods [Vortex](https://www.nexusmods.com/about/vortex/) installed (off until you turn on *Settings → Mods → Mod support*), and lets game launchers such as [Seaglass](https://github.com/ApolloF/Seaglass) sync saves before a game starts ([launcher API](docs/api.md)).
 - Free and open source. No account, no telemetry.
 
 Save locations come from the [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest), which is built from [PCGamingWiki](https://www.pcgamingwiki.com). If a game's save location is missing or wrong, fixing it on the wiki fixes it for everyone.

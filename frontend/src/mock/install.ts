@@ -231,7 +231,7 @@ export function installMock() {
     intervalHours: 6, keepDays: 30, noBackup: {}, ignored: {}, showSteamCloud: false, autoAdd: true, autoAddMaxGB: 2,
     dismissed: {}, closeToTray: true, startAtLogin: true, migrated: true, pauseWhileGaming: true, installedOnly: true,
     syncDisabled: false, backupOnly: {}, pausedUntil: null, notify: true, noUpdateCheck: false, noAutoUpdate: false,
-    noCloudPull: false, noHoldWhilePlaying: false, exclude: {}, findMods: !pub, autoAddMods: false,
+    noCloudPull: false, noHoldWhilePlaying: false, noLauncherAPI: false, exclude: {}, findMods: !pub, autoAddMods: false,
     syncDeployedMods: !pub, shareVortexMods: !pub, modsMaxGB: 5, modsChanged: iso(60 * 24 * 9),
     mods: Object.fromEntries(modFolders.map(f => [f.id, modSettings(f)])), accounts: true, launchers: {},
   } satisfies Plain<store.Settings>)
@@ -250,7 +250,7 @@ export function installMock() {
     drive: { found: false, running: false, myDrive: '', drives: [] },
     google: { available: !pub, signedIn: !pub, account: 'alex@example.com', synced: lastBackup.finished, error: '', retired: false },
     features: pub
-      ? { mods: false, googleSignIn: false, launchers: false, personal: false }
+      ? { mods: true, googleSignIn: false, launchers: true, personal: false } // mod support is a setting, off by default
       : { mods: true, googleSignIn: true, launchers: true, personal: true }, // the dev mock is the personal build
     notices: [],
     target: pub ? 'D:\\GameSaveBackup' : `${home}\\AppData\\Local\\Syncer\\GameSaveBackup`, lastBackup, lastSuccess: lastBackup.finished, backingUp, gaming: false, paused: false,

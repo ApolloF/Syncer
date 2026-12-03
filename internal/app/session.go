@@ -12,7 +12,6 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/ApolloF/syncer/internal/backup"
-	"github.com/ApolloF/syncer/internal/features"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -258,7 +257,7 @@ func releaseGameHold(ctx context.Context, c *syncthing.Client) error {
 		// A mod folder waits while its mod manager is open (see
 		// modsTick), and a PC receiving deployed mods keeps its folder
 		// paused.
-		if isMod(s, id) && (!features.Mods || !holdable(s, id) || mods.ManagerRunning(processPaths())) {
+		if isMod(s, id) && (!modsOn(s) || !holdable(s, id) || mods.ManagerRunning(processPaths())) {
 			if holdable(s, id) {
 				modHeld = append(modHeld, id)
 			}
