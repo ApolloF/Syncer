@@ -15,6 +15,12 @@ describe('features', () => {
     expect(modsPageOn(null)).toBe(false)
   })
 
+  it('keeps the Mods page off in the release until mod support is turned on', () => {
+    const release = { mods: true, googleSignIn: false, launchers: true, personal: false }
+    expect(modsPageOn(build(release, { findMods: false }))).toBe(false)
+    expect(modsPageOn(build(release, { findMods: true }))).toBe(true)
+  })
+
   it('treats a Google backend as the folder backup without the sign-in', () => {
     const s = { backupBackend: 'google' }
     expect(googleBackendOn(build(pub, s))).toBe(false)

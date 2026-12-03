@@ -64,8 +64,7 @@
 </script>
 
 {#if folders.length}
-  <h2 class="section">Launchers</h2>
-  <div class="card flush list">
+  <div class="card flush list launchers">
     {#each folders as f (f.id)}
       {@const s = stateOf(f)}
       <div class="item" class:flash={flash === f.id} id="launcher-{f.id}">
@@ -100,7 +99,7 @@
 {/if}
 
 <style>
-  .section { font-size: 13px; font-weight: 600; color: var(--muted); margin: 22px 4px 8px; text-transform: uppercase; letter-spacing: .04em; }
+  .launchers { margin-top: 10px; }
   .name { font-weight: 500; }
   .small { font-size: 12.5px; }
   .err { color: var(--err); }

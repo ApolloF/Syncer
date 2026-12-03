@@ -13,7 +13,6 @@ import (
 
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/discover"
-	"github.com/ApolloF/syncer/internal/features"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -40,7 +39,7 @@ var processPaths = winx.ProcessPaths
 // "Find installed mods" is on. Deployed mods are only listed with the
 // experimental option on.
 func modFounds(s store.Settings) []discover.Found {
-	if !features.Mods || !s.FindMods {
+	if !modsOn(s) {
 		return nil
 	}
 	var out []discover.Found
@@ -58,7 +57,7 @@ func modFounds(s store.Settings) []discover.Found {
 // ScanMods lists this PC's mod folders for the Mods page, without looking
 // for save folders.
 func (a *App) ScanMods(refresh bool) []GameView {
-	if !features.Mods {
+	if !modsOn(store.LoadSettings()) {
 		return nil
 	}
 	if refresh {
@@ -79,8 +78,8 @@ func modSize(f mods.Found) (int64, int, time.Time) {
 // AddModFolder starts syncing one of this PC's mod folders, identified by
 // its key (the UI never passes a path: the folder is found again here).
 func (a *App) AddModFolder(key string) error {
-	if !features.Mods {
-		return errNotInBuild
+	if err := modsErr(); err != nil {
+		return err
 	}
 	s := store.LoadSettings()
 	if !s.FindMods {
@@ -195,8 +194,8 @@ func isMod(s store.Settings, id string) bool {
 
 // joinModAvailable starts syncing a mod folder another PC offers.
 func (a *App) joinModAvailable(ctx context.Context, c *syncthing.Client, v meta.Avail) error {
-	if !features.Mods {
-		return errNotInBuild
+	if err := modsErr(); err != nil {
+		return err
 	}
 	if v.Kind == mods.KindDeployed {
 		return a.joinDeployed(ctx, c, v)
@@ -242,8 +241,8 @@ func (a *App) joinModAvailable(ctx context.Context, c *syncthing.Client, v meta.
 // resyncMod turns syncing back on for a mod folder that is backed up only.
 // The mod manager must still use that folder for the game.
 func (a *App) resyncMod(ctx context.Context, c *syncthing.Client, id string, lf store.LocalFolder, mf store.ModFolder) error {
-	if !features.Mods {
-		return errNotInBuild
+	if err := modsErr(); err != nil {
+		return err
 	}
 	if mf.Kind == mods.KindDeployed {
 		return errors.New(`remove it, then sync it again from "Found on this PC"`)
@@ -314,7 +313,7 @@ func (a *App) resyncMod(ctx context.Context, c *syncthing.Client, id string, lf 
 // when the experimental option is on. Deployed mods are never added on their
 // own. It returns the folders added.
 func autoAddMods(ctx context.Context, c *syncthing.Client, s store.Settings) []string {
-	if !features.Mods || !s.FindMods || !s.AutoAddMods || s.SyncDisabled || s.Paused() {
+	if !modsOn(s) || !s.AutoAddMods || s.SyncDisabled || s.Paused() {
 		return nil
 	}
 	var added []string
@@ -365,8 +364,8 @@ func modsPass(ctx context.Context, c *syncthing.Client) bool {
 	return freezeMods(ctx, c) || changed
 }
 
-// modsLoop keeps mod folders paused while their mod manager is open, or, in a
-// build without mods, paused for good.
+// modsLoop keeps mod folders paused while their mod manager is open, or,
+// while mod support is off, paused until it is turned on.
 func (a *App) modsLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		if c, err := a.client(); err == nil {
@@ -386,8 +385,8 @@ func (a *App) modsLoop(ctx context.Context) {
 // precedence: while it lasts nothing is resumed here. It reports whether it
 // changed anything.
 func modsTick(ctx context.Context, c *syncthing.Client) bool {
-	if !features.Mods {
-		return false
+	if !modsOn(store.LoadSettings()) {
+		return false // mod folders stay paused while mod support is off (see freezeMods)
 	}
 	modsTickMu.Lock()
 	defer modsTickMu.Unlock()
@@ -467,17 +466,15 @@ func modsTick(ctx context.Context, c *syncthing.Client) bool {
 	return changed
 }
 
-// freezeMods is what a build without mods does with the mod folders it
-// still finds in Syncthing: it pauses them the way an open mod manager does
-// (recorded in ModHeld first, so a crash in between never leaves one paused
-// and forgotten), and nothing in this build resumes them. A build with mods
-// resumes them through modsTick. It reports whether it paused any.
+// freezeMods is what Syncer does with the mod folders it finds in Syncthing
+// while mod support is off (or the build has no mods): it pauses them the
+// way an open mod manager does (recorded in ModHeld first, so a crash in
+// between never leaves one paused and forgotten), and nothing resumes them
+// until mod support is turned on; then modsTick does. It reports whether it
+// paused any.
 func freezeMods(ctx context.Context, c *syncthing.Client) bool {
-	if features.Mods {
-		return false
-	}
 	s := store.LoadSettings()
-	if len(s.Mods) == 0 {
+	if modsOn(s) || len(s.Mods) == 0 {
 		return false
 	}
 	fs, err := c.Folders(ctx)

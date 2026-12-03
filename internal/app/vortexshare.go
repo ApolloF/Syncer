@@ -13,7 +13,6 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"github.com/ApolloF/syncer/internal/features"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -466,7 +465,7 @@ type VortexShareView struct {
 // VortexShares lists how sharing each game's Vortex mod list goes on this
 // PC (nothing while the experimental option is off).
 func (a *App) VortexShares() []VortexShareView {
-	if !features.Mods {
+	if !modsOn(store.LoadSettings()) {
 		return nil
 	}
 	s := store.LoadSettings()
@@ -520,8 +519,8 @@ func (a *App) VortexShares() []VortexShareView {
 // the other PCs take it as it is (which mods are enabled, their details).
 // It happens the next time Vortex is closed here.
 func (a *App) PushVortexList(game string) error {
-	if !features.Mods {
-		return errNotInBuild
+	if err := modsErr(); err != nil {
+		return err
 	}
 	s := store.LoadSettings()
 	if !s.ShareVortexMods {
@@ -549,7 +548,7 @@ func (a *App) PushVortexList(game string) error {
 	return nil
 }
 
-// kickMods runs modsTick now instead of on its next round.
+// kickMods runs modsPass now instead of on its next round.
 func (a *App) kickMods() {
 	c, err := a.client()
 	if err != nil {
@@ -557,7 +556,7 @@ func (a *App) kickMods() {
 	}
 	ctx, cancel := a.callCtx()
 	defer cancel()
-	if modsTick(ctx, c) && a.ctx != nil {
+	if modsPass(ctx, c) && a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "changed")
 	}
 }

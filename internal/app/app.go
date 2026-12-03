@@ -61,6 +61,7 @@ func (a *App) startup(ctx context.Context) {
 		defer logx.Recover("startup")
 		ensureAutostart(store.LoadSettings().StartAtLogin)
 		migrateLegacy()
+		resetModSupportOnce()
 		ensureBackgroundTask()
 		if c, err := syncthing.New(); err == nil {
 			if _, err := meta.Reconcile(ctx, c); err == nil {
@@ -806,7 +807,7 @@ const noticeModsFrozen = "modsFrozen"
 // activeNotices lists the one-time notices to show and not dismissed yet.
 func activeNotices(s store.Settings, st store.State) []string {
 	var out []string
-	if !features.Mods && len(s.Mods) > 0 && !st.NoticesDone[noticeModsFrozen] {
+	if !modsOn(s) && len(s.Mods) > 0 && !st.NoticesDone[noticeModsFrozen] {
 		out = append(out, noticeModsFrozen)
 	}
 	return out
@@ -854,8 +855,11 @@ func (a *App) SaveSettings(in store.Settings) (store.Settings, error) {
 	if old.SyncDeployedMods && !s.SyncDeployedMods {
 		go a.holdAllDeployed("the experimental option to sync deployed mods was turned off")
 	}
-	if old.ShareVortexMods != s.ShareVortexMods {
-		go a.kickMods()
+	if old.ShareVortexMods != s.ShareVortexMods || old.FindMods != s.FindMods {
+		go a.kickMods() // turning mod support on resumes the mod folders paused while it was off
+	}
+	if old.NoLauncherAPI != s.NoLauncherAPI {
+		kickAPI()
 	}
 	if !s.ModsChanged.Equal(old.ModsChanged) {
 		go a.publishSettings()
@@ -881,6 +885,9 @@ func applySettingsInput(s *store.Settings, in, old store.Settings) {
 	s.PauseWhileGaming, s.InstalledOnly = in.PauseWhileGaming, in.InstalledOnly
 	s.Notify, s.NoUpdateCheck = in.Notify, in.NoUpdateCheck
 	s.NoCloudPull, s.NoHoldWhilePlaying = in.NoCloudPull, in.NoHoldWhilePlaying
+	if features.Launchers { // without launchers the UI doesn't send it: what is stored stays as it is
+		s.NoLauncherAPI = in.NoLauncherAPI
+	}
 	if features.Mods { // without mods the UI doesn't send these: what is stored stays as it is
 		s.FindMods, s.AutoAddMods, s.SyncDeployedMods = in.FindMods, in.AutoAddMods, in.SyncDeployedMods
 		s.ShareVortexMods = in.ShareVortexMods
@@ -909,7 +916,7 @@ func applySettingsInput(s *store.Settings, in, old store.Settings) {
 // modsAutoOn reports whether adding mod folders automatically just started
 // (or its size limit changed), so it should run now.
 func modsAutoOn(old, s store.Settings) bool {
-	return features.Mods && s.FindMods && s.AutoAddMods && (!(old.FindMods && old.AutoAddMods) || s.ModsMaxGB != old.ModsMaxGB)
+	return modsOn(s) && s.AutoAddMods && (!(old.FindMods && old.AutoAddMods) || s.ModsMaxGB != old.ModsMaxGB)
 }
 
 // publishSettings shares a change of the mod options with the other PCs now.

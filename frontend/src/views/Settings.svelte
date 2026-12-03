@@ -226,6 +226,19 @@
 </div>
 
 {#if launchersAvailable(o)}
+<h2 class="section">Launchers</h2>
+<div class="card flush list">
+  <div class="item">
+    <div class="grow">
+      <div class="name">Let game launchers use Syncer</div>
+      <div class="faint small">
+        Launchers such as Seaglass can show a game's save status, sync its saves before it starts, back them up after it exits,
+        and have Syncer sync their own data (playtime, achievements, settings). Turning this off leaves the data Syncer already syncs below as it is.
+      </div>
+    </div>
+    <Toggle checked={!o?.settings.noLauncherAPI} label="Let game launchers use Syncer" onchange={(v) => save({ noLauncherAPI: !v })} />
+  </div>
+</div>
   <LauncherData />
 {/if}
 
@@ -242,14 +255,15 @@
 <div class="card flush list">
   <div class="item">
     <div class="grow">
-      <div class="name">Find installed mods</div>
+      <div class="name">Mod support</div>
       <div class="faint small">
-        List the mods Vortex installed for your games, and their load orders, on a Mods page so you can sync them to your other PCs.
+        Off by default. List the mods Vortex installed for your games, and their load orders, on a Mods page so you can sync them to your other PCs.
+        While it is off, mod folders you already sync are paused and left as they are.
         Mod folders sync only; they aren't backed up unless you turn their backup on.
         They pause while Vortex is open. Open Vortex on the other PC to enable and deploy the mods that arrive.
       </div>
     </div>
-    <Toggle checked={o?.settings.findMods} label="Find installed mods" onchange={(v) => save({ findMods: v })} />
+    <Toggle checked={o?.settings.findMods} label="Mod support" onchange={(v) => save({ findMods: v })} />
   </div>
   <div class="item" class:off={!o?.settings.findMods}>
     <div class="grow">

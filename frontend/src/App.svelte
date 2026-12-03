@@ -40,7 +40,7 @@
   }
 
   $effect(() => applyTheme(ui.overview?.settings.theme ?? 'system'))
-  // The Mods page goes away with "Find installed mods".
+  // The Mods page goes away with mod support.
   $effect(() => { if (ui.view === 'mods' && ui.overview && !modsPageOn(ui.overview)) ui.view = 'games' })
 
   const o = $derived(ui.overview)

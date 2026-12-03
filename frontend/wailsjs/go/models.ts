@@ -1518,6 +1518,7 @@ export namespace store {
 	    noAutoUpdate: boolean;
 	    noCloudPull: boolean;
 	    noHoldWhilePlaying: boolean;
+	    noLauncherAPI: boolean;
 	    exclude?: Record<string, Array<string>>;
 	    findMods: boolean;
 	    autoAddMods: boolean;
@@ -1526,6 +1527,7 @@ export namespace store {
 	    modsMaxGB: number;
 	    // Go type: time
 	    modsChanged: any;
+	    modSupportSetting?: boolean;
 	    mods?: Record<string, ModFolder>;
 	    accounts?: boolean;
 	    launchers?: Record<string, string>;
@@ -1562,6 +1564,7 @@ export namespace store {
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.noCloudPull = source["noCloudPull"];
 	        this.noHoldWhilePlaying = source["noHoldWhilePlaying"];
+	        this.noLauncherAPI = source["noLauncherAPI"];
 	        this.exclude = source["exclude"];
 	        this.findMods = source["findMods"];
 	        this.autoAddMods = source["autoAddMods"];
@@ -1569,6 +1572,7 @@ export namespace store {
 	        this.shareVortexMods = source["shareVortexMods"];
 	        this.modsMaxGB = source["modsMaxGB"];
 	        this.modsChanged = this.convertValues(source["modsChanged"], null);
+	        this.modSupportSetting = source["modSupportSetting"];
 	        this.mods = this.convertValues(source["mods"], ModFolder, true);
 	        this.accounts = source["accounts"];
 	        this.launchers = source["launchers"];
