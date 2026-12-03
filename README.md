@@ -16,10 +16,10 @@
 
 - Finds the saves of about 14,000 games on its own, from any store or none.
 - Keeps a versioned backup with restore points in any folder: your Google Drive or OneDrive folder, a NAS share or an external drive. Works with just one PC.
-- Syncs saves between your PCs with [Syncthing](https://syncthing.net), straight from PC to PC, end-to-end encrypted.
-- Never overwrites a save behind your back: when two PCs changed the same save, you pick which one to keep.
-- Leaves what Steam Cloud, OneDrive and Ubisoft Connect already sync to them, and holds syncing while a game runs.
-- Free and open source. No account, no telemetry.
+- Syncs saves between your PCs with [Syncthing](https://syncthing.net).
+- Never overwrites a save by itself.
+- Leaves what Steam Cloud, OneDrive and Ubisoft unless selected otherwise.
+- Free and open source. 
 
 Save locations come from the [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest), which is built from [PCGamingWiki](https://www.pcgamingwiki.com). If a game's save location is missing or wrong, fixing it on the wiki fixes it for everyone.
 
@@ -45,7 +45,7 @@ Syncer isn't code-signed yet, so Windows may say "Windows protected your PC". Cl
 - Windows 10 and 11 only. No macOS, Linux or Steam Deck version.
 - Syncthing needs both PCs on at the same time; a PC that is off catches up through the backup.
 - Saves stored in the Windows registry aren't synced.
-- English only.
+- English only for now.
 
 ## Development
 
