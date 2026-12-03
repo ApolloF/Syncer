@@ -1527,6 +1527,7 @@ export namespace store {
 	    modsMaxGB: number;
 	    // Go type: time
 	    modsChanged: any;
+	    modSupportSetting?: boolean;
 	    mods?: Record<string, ModFolder>;
 	    accounts?: boolean;
 	    launchers?: Record<string, string>;
@@ -1571,6 +1572,7 @@ export namespace store {
 	        this.shareVortexMods = source["shareVortexMods"];
 	        this.modsMaxGB = source["modsMaxGB"];
 	        this.modsChanged = this.convertValues(source["modsChanged"], null);
+	        this.modSupportSetting = source["modSupportSetting"];
 	        this.mods = this.convertValues(source["mods"], ModFolder, true);
 	        this.accounts = source["accounts"];
 	        this.launchers = source["launchers"];

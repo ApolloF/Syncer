@@ -61,6 +61,7 @@ func (a *App) startup(ctx context.Context) {
 		defer logx.Recover("startup")
 		ensureAutostart(store.LoadSettings().StartAtLogin)
 		migrateLegacy()
+		resetModSupportOnce()
 		ensureBackgroundTask()
 		if c, err := syncthing.New(); err == nil {
 			if _, err := meta.Reconcile(ctx, c); err == nil {

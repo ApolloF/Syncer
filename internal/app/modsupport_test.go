@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ApolloF/syncer/internal/features"
 	"github.com/ApolloF/syncer/internal/mods"
 	"github.com/ApolloF/syncer/internal/paths"
 	"github.com/ApolloF/syncer/internal/store"
@@ -359,5 +360,33 @@ func TestModSupportOnLeavesFreezingAlone(t *testing.T) {
 	defer mu.Unlock()
 	if len(patched) != 0 {
 		t.Errorf("froze with mod support on: %v", patched)
+	}
+}
+
+func TestModSupportStartsOffAfterUpdating(t *testing.T) {
+	t.Cleanup(paths.SetRootForTest(paths.Roaming, t.TempDir()))
+	t.Cleanup(paths.SetRootForTest(paths.Local, t.TempDir()))
+	stamp := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	// Left over from 0.x: mod support was on.
+	if _, err := store.UpdateSettings(func(s *store.Settings) {
+		s.FindMods, s.AutoAddMods, s.ShareVortexMods, s.ModsChanged = true, true, true, stamp
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resetModSupportOnce()
+	s := store.LoadSettings()
+	if !s.ModSupportSetting || !s.ModsChanged.Equal(stamp) {
+		t.Errorf("not marked, or the reset was stamped (and so shared): %+v", s)
+	}
+	if want := features.Personal; s.FindMods != want || s.AutoAddMods != want || s.ShareVortexMods != want {
+		t.Errorf("after updating: findMods %v autoAdd %v share %v, want all %v", s.FindMods, s.AutoAddMods, s.ShareVortexMods, want)
+	}
+	// Once only: turning it on again stays on.
+	if _, err := store.UpdateSettings(func(s *store.Settings) { s.FindMods = true }); err != nil {
+		t.Fatal(err)
+	}
+	resetModSupportOnce()
+	if !store.LoadSettings().FindMods {
+		t.Error("mod support was turned off again")
 	}
 }

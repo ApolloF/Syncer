@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/ApolloF/syncer/internal/features"
+	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/store"
 )
 
@@ -44,6 +45,31 @@ func modsErr() error {
 		return errModsOff
 	}
 	return nil
+}
+
+// resetModSupportOnce turns mod support off the first time this PC runs a
+// release in which it is a setting, so it starts off by default also for
+// PCs that had it on in 0.x (v1.0 kept their mod folders paused). It
+// doesn't stamp the change, so it isn't shared: a PC where the user turns it
+// on again shares that, and this one follows. The personal build keeps what
+// it has. It runs before anything looks at the mod options.
+func resetModSupportOnce() {
+	if store.LoadSettings().ModSupportSetting {
+		return
+	}
+	_, err := store.UpdateSettings(func(s *store.Settings) {
+		if s.ModSupportSetting {
+			return
+		}
+		s.ModSupportSetting = true
+		if !features.Personal && s.FindMods {
+			s.FindMods, s.AutoAddMods, s.SyncDeployedMods, s.ShareVortexMods = false, false, false, false
+			logx.Printf("mods: mod support starts off in this version; turn it on in Settings")
+		}
+	})
+	if err != nil {
+		logx.Printf("mods: reset mod support: %v", err)
+	}
 }
 
 // launcherAPIOn reports whether game launchers may use Syncer's local API
