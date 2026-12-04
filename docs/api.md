@@ -1,6 +1,6 @@
 # Syncer launcher API
 
-> **Personal builds only.** The launcher API is compiled only into the maintainer's personal build (`wails build -tags personal`). It isn't part of the public release (v1.0.0 and later) and there the named pipe isn't opened and `--api` exits at once. It may come back as an add-on.
+> Part of every build again from v1.1.0 (v1.0.x left it out). It is on by default; with *Settings → Launchers → Let game launchers use Syncer* off, the named pipe isn't opened and `--api` exits at once, so a launcher sees the same as with no Syncer running. Mod folders (`kind` below) only show up while *Settings → Mods → Mod support* is on.
 
 A local API for game launchers (such as [Seaglass](https://github.com/ApolloF/Seaglass)): show a game's save status, sync saves before a game starts, back them up after it exits, and deal with conflicts.
 

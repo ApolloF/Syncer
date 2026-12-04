@@ -326,8 +326,8 @@ func Reconcile(ctx context.Context, c *syncthing.Client) (Report, error) {
 	// they were added with.
 	for _, f := range byID {
 		mf, isMod := settings.Mods[f.ID]
-		if isMod && !features.Mods {
-			continue // left as it is
+		if isMod && (!features.Mods || !settings.FindMods) {
+			continue // left as it is (paused while mod support is off)
 		}
 		if isMod && mf.Kind == mods.KindDeployed && mf.Role != RoleSource {
 			continue

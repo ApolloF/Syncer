@@ -54,6 +54,9 @@ type Settings struct {
 	NoCloudPull bool `json:"noCloudPull"`
 	// NoHoldWhilePlaying: keep syncing while a game runs (see session.go).
 	NoHoldWhilePlaying bool `json:"noHoldWhilePlaying"`
+	// NoLauncherAPI: don't let game launchers (Seaglass) use Syncer's local
+	// API (see api.go). A launcher's data folders Syncer already syncs stay.
+	NoLauncherAPI bool `json:"noLauncherAPI"`
 
 	// Exclude lists, per save folder (keyed like Dismissed, so it survives a
 	// game switching between synced and backup-only), file patterns that are
@@ -76,6 +79,11 @@ type Settings struct {
 	// another PC: they are the same on every PC, and the newest change wins
 	// (see meta.ModSettings).
 	ModsChanged time.Time `json:"modsChanged,omitzero"`
+	// ModSupportSetting is set once this PC has run a release in which mod
+	// support is a setting (v1.1.0 and later). The first time, the public
+	// build turns off the mod options left over from 0.x: mod support starts
+	// off until the user turns it on (see app.resetModSupportOnce).
+	ModSupportSetting bool `json:"modSupportSetting,omitempty"`
 	// Mods are the synced (or backup-only) folders that are mod folders, by
 	// folder id: how they are described to other PCs.
 	Mods map[string]ModFolder `json:"mods,omitempty"`

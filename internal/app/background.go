@@ -35,6 +35,7 @@ func runBackground() {
 		logx.Printf("background priority: %v", err)
 	}
 	logx.Printf("background run started")
+	resetModSupportOnce()
 	s := store.LoadSettings()
 
 	if !s.PausedUntil.IsZero() && !s.Paused() {
