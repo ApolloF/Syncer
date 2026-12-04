@@ -919,7 +919,7 @@ func applySettingsInput(s *store.Settings, in, old store.Settings) {
 // modsAutoOn reports whether adding mod folders automatically just started
 // (or its size limit changed), so it should run now.
 func modsAutoOn(old, s store.Settings) bool {
-	return modsOn(s) && s.AutoAddMods && (!(old.FindMods && old.AutoAddMods) || s.ModsMaxGB != old.ModsMaxGB)
+	return modsOn(s) && s.AutoAddMods && (!old.FindMods || !old.AutoAddMods || s.ModsMaxGB != old.ModsMaxGB)
 }
 
 // publishSettings shares a change of the mod options with the other PCs now.
