@@ -326,6 +326,10 @@ export function SyncAvailable(arg1) {
   return window['go']['app']['App']['SyncAvailable'](arg1);
 }
 
+export function SyncAvailableAt(arg1, arg2) {
+  return window['go']['app']['App']['SyncAvailableAt'](arg1, arg2);
+}
+
 export function UndoAll(arg1) {
   return window['go']['app']['App']['UndoAll'](arg1);
 }

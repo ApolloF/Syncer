@@ -281,9 +281,11 @@ func (a *App) ManifestUpdated() int64 {
 }
 
 // checkNewFolder validates a folder the user wants to add and returns the ids
-// already in use. A path already backed up only is returned as existing.
+// already in use. A path already backed up only is returned as existing. The
+// path is chosen on this PC, so it may lie outside the known roots (a game
+// that keeps its saves next to its install): see paths.CheckLocal.
 func checkNewFolder(path string, synced []backup.Folder) (taken map[string]bool, backupOnly string, err error) {
-	return checkNewFolderWith(path, synced, paths.CheckSyncable)
+	return checkNewFolderWith(path, synced, paths.CheckLocal)
 }
 
 // checkNewFolderWith is checkNewFolder with its own safety check: mod
@@ -540,7 +542,7 @@ func (a *App) SetFolderSync(id string, on bool) error {
 		if mf, mod := s.Mods[id]; mod {
 			return a.resyncMod(ctx, c, id, lf, mf)
 		}
-		if err := paths.CheckSyncable(lf.Path); err != nil {
+		if err := paths.CheckLocal(lf.Path); err != nil {
 			return err
 		}
 		fs, err := c.Folders(ctx)
@@ -932,6 +934,9 @@ type AvailableView struct {
 	// UnknownPlace: it waits because it isn't a known save folder of the
 	// game on this PC (reason "ask"), not only because of its size.
 	UnknownPlace bool `json:"unknownPlace"`
+	// Custom: the other PC keeps it outside the known save folders, so it
+	// has no path here until the user chooses one (SyncAvailableAt).
+	Custom bool `json:"custom"`
 }
 
 // Available lists games your other PCs sync that this PC doesn't.
@@ -953,7 +958,7 @@ func (a *App) Available() ([]AvailableView, error) {
 			kind = "launcher" // the launcher adds it itself
 		}
 		out = append(out, AvailableView{ID: v.ID, Label: cmpOr(v.Label, v.ID), Path: v.Path, From: v.From, Reason: v.Reason, Kind: kind, ModGame: v.ModGame, SizeGB: v.SizeGB,
-			UnknownPlace: v.UnknownPlace})
+			UnknownPlace: v.UnknownPlace, Custom: v.Root == paths.Custom})
 	}
 	return out, nil
 }
@@ -976,6 +981,9 @@ func (a *App) SyncAvailable(id string) error {
 			if v.Kind != "" {
 				return a.joinModAvailable(ctx, c, v)
 			}
+			if v.Root == paths.Custom {
+				return errChooseFolder
+			}
 			// Folders that can't sync here are offered too (SkipLink): this
 			// says why.
 			if err := paths.CheckSyncable(v.Path); err != nil {
@@ -987,6 +995,65 @@ func (a *App) SyncAvailable(id string) error {
 			meta.DoneWaiting(v.ID)
 			return nil
 		}
+	}
+	return errors.New("that game is no longer offered by your other PCs")
+}
+
+var errChooseFolder = errors.New("this game's saves are outside the usual save folders on your other PC: choose where they are on this PC")
+
+// SyncAvailableAt starts syncing a game from another PC here at a folder the
+// user chose on this PC: for a game whose saves the other PC keeps outside
+// the known save folders (next to the game, on another drive), so its place
+// can't be worked out here.
+func (a *App) SyncAvailableAt(id, path string) error {
+	path = strings.TrimSpace(path)
+	if !filepath.IsAbs(path) {
+		return errors.New("choose where this game's saves are on this PC")
+	}
+	path = filepath.Clean(path)
+	c, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := joinCtx(a.ctx)
+	defer cancel()
+	av, err := meta.Available(ctx, c)
+	if err != nil {
+		return err
+	}
+	for _, v := range av {
+		if v.ID != id {
+			continue
+		}
+		if v.Root != paths.Custom {
+			return errors.New("this game's save folder is known on this PC; use Sync here")
+		}
+		if err := paths.CheckLocal(path); err != nil {
+			return err
+		}
+		_, backupOnly, err := checkNewFolder(path, currentSynced())
+		if err != nil {
+			return err
+		}
+		if backupOnly != "" {
+			// Backed up only here: it joins the other PC's folder, keeping
+			// its backup history (see SetFolderSync).
+			if _, err := store.UpdateSettings(func(s *store.Settings) {
+				lf := s.BackupOnly[backupOnly]
+				lf.SyncID = v.ID
+				s.BackupOnly[backupOnly] = lf
+				delete(s.Ignored, v.ID)
+			}); err != nil {
+				return err
+			}
+			if err := a.SetFolderSync(backupOnly, true); err != nil {
+				return err
+			}
+		} else if err := a.share(ctx, c, v.ID, cmpOr(v.Label, v.ID), path, false); err != nil {
+			return err
+		}
+		meta.DoneWaiting(v.ID)
+		return nil
 	}
 	return errors.New("that game is no longer offered by your other PCs")
 }

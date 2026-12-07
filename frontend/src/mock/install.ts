@@ -380,6 +380,14 @@ export function installMock() {
       available.splice(available.indexOf(a), 1)
       if (a.kind) addMod({ label: a.label, path: a.path, kind: a.kind, modGame: a.modGame, bytes: 0, files: 0, needBytes: 2.4 * GB, state: 'syncing' })
     },
+    SyncAvailableAt: async (id: string, path: string) => {
+      const a = available.find(a => a.id === id)
+      if (!a) return
+      await wait(500)
+      available.splice(available.indexOf(a), 1)
+      folders.push(app.FolderView.createFrom({ ...folders[0], id: a.id, label: a.label, game: a.label, path, bytes: 0, files: 0, points: 0, conflicts: 0 }))
+      changed()
+    },
     CheckForUpdate: () => app.UpdateInfo.createFrom({ latest: '', url: '' }),
     SaveSettings: (s: store.Settings) => ((settings = store.Settings.createFrom(s)), changed(), settings),
     SetFolderSync: (id: string, on: boolean) => { folder(id).sync = on; changed() },

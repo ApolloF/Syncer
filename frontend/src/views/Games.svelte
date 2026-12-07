@@ -32,7 +32,7 @@
   import { modsAvailable, modsPageOn } from '../lib/features'
   import {
     Folders, ScanGames, AddFolder, AddModFolder, AddBackupOnly, AddBackupOnlyMany, RemoveFolder, SetFolderBackup, SetFolderSync, OpenPath,
-    PickFolder, SaveSettings, Available, SyncAvailable, RemoveUninstalled,
+    PickFolder, SaveSettings, Available, SyncAvailable, SyncAvailableAt, RemoveUninstalled,
     Conflicts, ResolveConflict, ResolveConflicts, DeleteSaves, SetExclusions, OtherBackups, AdoptBackup, DeleteOtherBackup,
     LeaveToSteamCloud, ModUpdatePreview, ApplyModUpdate, ModAudit, RunModAudit, ModSnapshots, RollbackMods,
     ReleaseModHold, MakeModSource, HandOverMods,
@@ -619,9 +619,24 @@
   }
 
   async function syncHere(a: app.AvailableView, asked = false) {
+    if (a.custom) return chooseHere(a)
     if ((a.reason === 'steam-cloud' || a.reason === 'ubisoft-cloud') && !asked) return askCloud(a.label, () => syncHere(a, true), a.reason === 'ubisoft-cloud')
     syncingId = a.id
     if (await attempt(() => SyncAvailable(a.id), `Now syncing ${a.label}`)) {
+      cache.available = cache.available?.filter(x => x.id !== a.id) ?? null
+      load(); refresh()
+    }
+    syncingId = ''
+  }
+
+  // A game your other PC keeps outside the usual save folders (next to the
+  // game, say): its place can't be worked out here, so the user picks it.
+  async function chooseHere(a: app.AvailableView) {
+    let p = ''
+    try { p = await PickFolder() } catch (e) { fail(e); return }
+    if (!p) return
+    syncingId = a.id
+    if (await attempt(() => SyncAvailableAt(a.id, p), `Now syncing ${a.label}`)) {
       cache.available = cache.available?.filter(x => x.id !== a.id) ?? null
       load(); refresh()
     }
@@ -858,7 +873,8 @@
   <div class="item" transition:slide={{ duration: 150 }}>
     <div class="grow">
       <div class="name ellipsis" title={a.label}>{a.label}</div>
-      <div class="path faint ellipsis" title={a.path}>{a.path}</div>
+      {#if a.custom}<div class="path faint ellipsis">Outside the usual save folders on {a.from}: choose where its saves are on this PC</div>
+      {:else}<div class="path faint ellipsis" title={a.path}>{a.path}</div>{/if}
       {#if a.reason === 'ask'}{@const why = waitReason(a, o?.settings.autoAddMaxGB)}<div class="path faint ellipsis" title={why}>{why}</div>{/if}
     </div>
     <span class="meta faint">from {a.from}</span>
@@ -871,6 +887,7 @@
     {:else if a.reason === 'copy'}<span class="pill" title="An emulator's copy of saves the game also keeps in its own save folder, so it isn't added here on its own.">Copy of saves</span>
     {:else if a.reason === 'pending'}<span class="pill" title="Nothing stops it from syncing here; it starts once syncing runs (it may be paused).">Not synced yet</span>
     {:else if a.reason === 'ask'}<span class="pill warn" title="Sync it here only if you know what it is.">Waiting for your OK</span>
+    {:else if a.reason === 'choose'}<span class="pill warn" title="Your other PC keeps these saves outside the usual save folders (next to the game, for example), so Syncer can't tell where they are here.">Choose its folder</span>
     {:else if a.reason === 'mods-off'}<span class="pill" title="Turn on mod support in Settings to sync mod folders on this PC.">Mods off here</span>
     {:else if a.reason === 'mods-experimental-off'}<span class="pill" title="Turn on “Sync deployed mods in the game folder” in Settings to receive deployed mods on this PC.">Experimental option off</span>
     {:else if a.reason === 'mod-game-missing'}<span class="pill warn" title="Vortex on this PC doesn't manage this game yet. Add the game in Vortex here (with its default or your own mods folder), then it can sync.">Not in Vortex here</span>
@@ -878,8 +895,8 @@
     {:else if a.reason === 'mods-manual'}<span class="pill" title={modKinds[a.kind]?.tip}>{modKinds[a.kind]?.text ?? 'Mods'}</span>
     {:else}<span class="pill">Removed here</span>{/if}
     <button class="btn sm" disabled={syncingId === a.id || ['not-here', 'link', 'mods-off', 'mods-experimental-off', 'mod-game-missing', 'mod-vortex-here'].includes(a.reason)} onclick={() => syncHere(a)}>
-      {#if syncingId === a.id}<Icon name="refresh" size={14} class="spin" />{:else}<Icon name="plus" size={14} />{/if}
-      Sync here
+      {#if syncingId === a.id}<Icon name="refresh" size={14} class="spin" />{:else}<Icon name={a.custom ? 'folder' : 'plus'} size={14} />{/if}
+      {a.custom ? 'Choose folder…' : 'Sync here'}
     </button>
   </div>
 {/snippet}

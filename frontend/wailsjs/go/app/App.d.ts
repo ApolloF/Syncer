@@ -169,6 +169,8 @@ export function SwitchDecision(arg1:string,arg2:string):Promise<void>;
 
 export function SyncAvailable(arg1:string):Promise<void>;
 
+export function SyncAvailableAt(arg1:string,arg2:string):Promise<void>;
+
 export function UndoAll(arg1:app.UndoOptions):Promise<app.UndoReport>;
 
 export function UseDriveApp():Promise<void>;
