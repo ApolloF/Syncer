@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/sys/windows"
 
 	"github.com/ApolloF/syncer/internal/paths"
 )
@@ -37,12 +36,10 @@ func CheckModSyncable(kind, abs string) error {
 	if paths.CheckContainer(abs) != nil || paths.CheckSensitive(abs) != nil {
 		return errors.New("this folder can't be synced")
 	}
-	for _, sys := range systemDirs() {
-		if paths.Within(abs, sys.dir) || sys.inside && paths.Within(sys.dir, abs) {
-			return errors.New("a system folder can't be synced")
-		}
+	if paths.InSystemDir(abs) {
+		return errors.New("a system folder can't be synced")
 	}
-	if isLibraryDir(abs) {
+	if paths.IsLibraryDir(abs) {
 		return errors.New("a folder holding many games can't be synced")
 	}
 	root := vortexRoot()
@@ -114,45 +111,4 @@ func isVortexGameSub(root, abs, sub string) bool {
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	return len(parts) == 2 && validGameID(strings.ToLower(parts[0])) && strings.EqualFold(parts[1], sub)
-}
-
-type sysDir struct {
-	dir    string
-	inside bool // also block everything inside it
-}
-
-// systemDirs are folders that must never be synced; with inside, neither
-// may anything in them. Games do install into Program Files, so only the
-// folder itself is blocked there.
-func systemDirs() []sysDir {
-	var out []sysDir
-	if d, err := windows.GetWindowsDirectory(); err == nil && d != "" {
-		out = append(out, sysDir{d, true})
-	}
-	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)"} {
-		if d := os.Getenv(env); filepath.IsAbs(d) {
-			out = append(out, sysDir{filepath.Clean(d), false})
-		}
-	}
-	if d := os.Getenv("ProgramData"); filepath.IsAbs(d) {
-		out = append(out, sysDir{filepath.Clean(d), false})
-	}
-	return out
-}
-
-// isLibraryDir reports whether abs is (or holds) a store's library folder:
-// steamapps, steamapps\common, XboxGames, an Epic or GOG games folder.
-func isLibraryDir(abs string) bool {
-	base := strings.ToLower(filepath.Base(abs))
-	parent := strings.ToLower(filepath.Base(filepath.Dir(abs)))
-	switch {
-	case base == "steamapps", base == "common" && parent == "steamapps", base == "xboxgames":
-		return true
-	}
-	for _, sub := range []string{"steamapps", `steamapps\common`} {
-		if fi, err := os.Stat(filepath.Join(abs, sub)); err == nil && fi.IsDir() {
-			return true
-		}
-	}
-	return false
 }

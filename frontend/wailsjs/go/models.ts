@@ -295,6 +295,7 @@ export namespace app {
 	    modGame: string;
 	    sizeGB: number;
 	    unknownPlace: boolean;
+	    custom: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new AvailableView(source);
@@ -311,6 +312,7 @@ export namespace app {
 	        this.modGame = source["modGame"];
 	        this.sizeGB = source["sizeGB"];
 	        this.unknownPlace = source["unknownPlace"];
+	        this.custom = source["custom"];
 	    }
 	}
 	export class BulkResult {

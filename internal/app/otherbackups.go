@@ -168,7 +168,7 @@ func (a *App) AdoptBackup(id, label, path string, restore bool) (int, error) {
 		return 0, errors.New("choose where the saves go")
 	}
 	path = filepath.Clean(path)
-	if err := paths.CheckSyncable(path); err != nil {
+	if err := paths.CheckLocal(path); err != nil {
 		return 0, err
 	}
 	created := false

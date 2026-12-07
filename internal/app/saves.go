@@ -147,7 +147,7 @@ func deletableDir(path string, others []string, target string) error {
 	if !fi.IsDir() {
 		return errors.New("the save folder is a link or a file, so Syncer won't delete it")
 	}
-	if err := paths.CheckSyncable(path); err != nil {
+	if err := paths.CheckLocal(path); err != nil {
 		return fmt.Errorf("Syncer won't delete %s: %w", path, err)
 	}
 	for _, o := range others {
