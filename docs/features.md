@@ -68,6 +68,8 @@ A game with separate saves per account is one Syncthing folder per account (`<ga
 
 Paths are stored relative to Windows known folders (Documents, Saved Games, AppData\Roaming/Local/LocalLow, profile), so they resolve correctly on every PC. That includes a Documents folder redirected to OneDrive.
 
+A save folder you add yourself may also be outside those folders, as some games keep their saves next to the game (`D:\Games\<game>\saves`). It can't be resolved on another PC, so it's shared without its path: your other PCs list it under the games they can sync, and there you choose where its saves are on that PC. Drives, Windows and Program Files, store libraries (`steamapps`, `XboxGames`), other users' profiles and linked folders are still refused.
+
 Syncer stores its settings in `%APPDATA%\Syncer`. It reads Syncthing's API key from Syncthing's own `config.xml` whenever it needs it and never saves a copy.
 
 ## Security

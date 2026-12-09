@@ -408,6 +408,10 @@ func publishable(folders []syncthing.Folder, s store.Settings, ast accounts.Stat
 			}
 			out = append(out, SharedFolder{ID: f.ID, Label: f.Label, Root: root, Rel: rel,
 				CopyOf: classify(f.Label, f.Path).CopyOf, SizeGB: sizeGB(size(f.ID))})
+		} else if f.ID != FolderID && checkLocal(f.Path) == nil {
+			// Outside the known roots (saves next to the game): published
+			// without its path; each PC's user chooses where it is there.
+			out = append(out, SharedFolder{ID: f.ID, Label: f.Label, Root: paths.Custom, SizeGB: sizeGB(size(f.ID))})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -612,6 +616,9 @@ const (
 	SkipNoRoot       = "not-here"      // the folder it's in doesn't exist on this PC (no Ubisoft Connect)
 	SkipLink         = "link"          // this PC reaches the folder through a junction or symbolic link
 	SkipLaunchersOff = "launchers-off" // a launcher's own data, and this build has no launcher support
+	// SkipChoose: the other PC keeps it outside the known save folders
+	// (paths.Custom), so the user chooses where it is on this PC.
+	SkipChoose = "choose"
 	// SkipAsk: not one of the game's save folders in the game database, or
 	// bigger than the auto-add limit; it waits for the user's OK.
 	SkipAsk = "ask"
@@ -638,6 +645,7 @@ var (
 	knownLocation = discover.KnownLocation
 	resolveMod    = mods.Resolve
 	checkMod      = mods.CheckModSyncable
+	checkLocal    = paths.CheckLocal
 	// deploysHere reports whether this PC's own mod manager deploys into
 	// the deployed-mods folder at path.
 	deploysHere = mods.DeploysHere
@@ -658,6 +666,21 @@ func Adoptable(sf SharedFolder, s store.Settings, installed func(label string) b
 	}
 	if sf.Kind != "" || mods.IsModRoot(sf.Root) {
 		return adoptableMod(sf, s, synced)
+	}
+	if sf.Root == paths.Custom {
+		// Nothing the peer sent is a path here: the user picks the folder.
+		if sf.Rel != "" || sf.Launcher != "" || sf.Account != "" {
+			return "", SkipUnsafe
+		}
+		for _, lf := range s.BackupOnly {
+			if lf.SyncID == sf.ID || lf.ID == sf.ID {
+				return "", SkipBackupOnly
+			}
+		}
+		if s.Ignored[sf.ID] {
+			return "", SkipRemoved
+		}
+		return "", SkipChoose
 	}
 	if paths.Known(sf.Root) && !paths.Here(sf.Root) {
 		return "", SkipNoRoot
@@ -960,7 +983,7 @@ func DoneWaiting(id string) {
 func noteWaiting(av []Avail) {
 	var w []store.WaitingFolder
 	for _, a := range av {
-		if a.Reason == SkipAsk && a.Launcher == "" {
+		if (a.Reason == SkipAsk || a.Reason == SkipChoose) && a.Launcher == "" {
 			w = append(w, store.WaitingFolder{ID: a.ID, Label: a.Label, From: a.From})
 		}
 	}
@@ -980,7 +1003,7 @@ func dropOuter(av []Avail) []Avail {
 	for i, a := range av {
 		outer := false
 		for j, b := range av {
-			if i == j || !paths.Within(a.Path, b.Path) {
+			if i == j || a.Path == "" || b.Path == "" || !paths.Within(a.Path, b.Path) {
 				continue
 			}
 			if !paths.Within(b.Path, a.Path) || j < i { // b is inside a, or the same path offered earlier
