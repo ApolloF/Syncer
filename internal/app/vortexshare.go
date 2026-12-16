@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -557,6 +555,6 @@ func (a *App) kickMods() {
 	ctx, cancel := a.callCtx()
 	defer cancel()
 	if modsPass(ctx, c) && a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 }

@@ -92,7 +92,7 @@ func (a *App) checkUpdate(ctx context.Context) (*UpdateInfo, error) {
 	if u != nil {
 		logx.Printf("Syncer %s is available (this is %s)", u.Latest, version)
 		a.refreshTray()
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 	return u, nil
 }

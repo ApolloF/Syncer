@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/store"
 )
@@ -50,14 +48,14 @@ func (a *App) checkNewer(ctx context.Context) {
 	}
 	if len(took) > 0 {
 		a.forgetConflicts()
-		runtime.EventsEmit(a.ctx, "toast", "Took newer saves from another PC's backup: "+strings.Join(took, ", "))
+		a.emit("toast", "Took newer saves from another PC's backup: "+strings.Join(took, ", "))
 	}
 	a.mu.Lock()
 	changed := !maps.Equal(a.newer, found)
 	a.newer = found
 	a.mu.Unlock()
 	if changed {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 }
 
@@ -119,7 +117,7 @@ func (a *App) recheckNewer() {
 	}
 	a.mu.Unlock()
 	if changed {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 }
 

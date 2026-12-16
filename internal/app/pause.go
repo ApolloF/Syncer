@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/accounts"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -26,6 +24,13 @@ import (
 // the background task resume too as soon as they notice the time has passed.
 
 const maxPause = 7 * 24 * time.Hour
+
+// The resume task is set and cleared through these, so tests never touch
+// the real one.
+var (
+	registerResumeTask = tasks.Register
+	deleteResumeTask   = func() error { return tasks.Delete(tasks.ResumeTask) }
+)
 
 // Pause pauses syncing and automatic backups until the given time (unix s).
 // A manual "Back up now" still works.
@@ -56,7 +61,7 @@ func (a *App) Pause(until int64) error {
 	}
 	logx.Printf("paused syncing and backups until %s", t.Format("Mon 15:04"))
 	a.refreshTray()
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -78,11 +83,13 @@ func (a *App) afterResume() {
 		}
 		cancel()
 	}
-	_ = tasks.Delete(tasks.ResumeTask)
+	_ = deleteResumeTask()
 	logx.Printf("syncing and backups resumed")
 	a.refreshTray()
-	runtime.EventsEmit(a.ctx, "changed")
-	go a.runAutoAdd()
+	a.emit("changed")
+	if !a.headless { // the --api helper leaves new games to the background task
+		go a.runAutoAdd()
+	}
 }
 
 // pauseLoop ends an expired pause while the window or tray is open, and
@@ -101,7 +108,7 @@ func (a *App) pauseLoop(ctx context.Context) {
 		case !s.PausedUntil.IsZero(): // the pause just ran out
 			_, _ = store.UpdateSettings(func(s *store.Settings) { s.PausedUntil = time.Time{} })
 			a.afterResume()
-			runtime.EventsEmit(a.ctx, "toast", "Syncing and backups resumed")
+			a.emit("toast", "Syncing and backups resumed")
 		case held: // Syncthing wasn't reachable when it ran out: try again
 			if c, err := a.client(); err == nil {
 				cctx, cancel := a.callCtx()
@@ -362,7 +369,7 @@ func scheduleResume(t time.Time) {
 	if !ok {
 		return
 	}
-	err := tasks.Register(tasks.Spec{
+	err := registerResumeTask(tasks.Spec{
 		Name:        tasks.ResumeTask,
 		Description: "Syncer: ends a pause of game save syncing and backups.",
 		Exe:         exe,

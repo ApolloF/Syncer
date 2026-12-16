@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/discover"
 	"github.com/ApolloF/syncer/internal/logx"
@@ -108,7 +106,7 @@ func (a *App) AddModFolder(key string) error {
 	_ = syncPause(ctx, c)
 	modsTick(ctx, c)
 	logx.Printf("added mod folder %s (%s) as %s", f.Label(), f.Path, id)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -234,7 +232,7 @@ func (a *App) joinModAvailable(ctx context.Context, c *syncthing.Client, v meta.
 	_ = syncPause(ctx, c)
 	modsTick(ctx, c)
 	logx.Printf("added mod folder %s (%s) from another PC", label, v.Path)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -303,7 +301,7 @@ func (a *App) resyncMod(ctx context.Context, c *syncthing.Client, id string, lf 
 	_ = syncPause(ctx, c)
 	modsTick(ctx, c)
 	logx.Printf("syncing mod folder %s again", lf.Label)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return err
 }
 
@@ -371,7 +369,7 @@ func (a *App) modsLoop(ctx context.Context) {
 		if c, err := a.client(); err == nil {
 			cctx, cancel := a.callCtx()
 			if modsPass(cctx, c) {
-				runtime.EventsEmit(a.ctx, "changed")
+				a.emit("changed")
 			}
 			cancel()
 		}

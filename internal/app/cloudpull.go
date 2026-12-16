@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/accounts"
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/conflict"
@@ -166,7 +164,7 @@ func takeNewer(ctx context.Context, c *syncthing.Client, target string, f backup
 func (a *App) GetNewer(id string) (int, error) {
 	n, err := a.getNewer(a.ctx, id)
 	if err == nil {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 	return n, err
 }

@@ -173,6 +173,15 @@ func sleep(ctx context.Context, d time.Duration) {
 
 func (a *App) client() (*syncthing.Client, error) { return syncthing.New() }
 
+// emit tells the window about a change. The --api helper has no window, and
+// Wails ends the process when an event is sent without its runtime.
+func (a *App) emit(name string, data ...any) {
+	if a.headless || a.ctx == nil || a.ctx.Value("events") == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, name, data...)
+}
+
 func (a *App) callCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(a.ctx, 20*time.Second)
 }
@@ -339,7 +348,7 @@ func (a *App) StartSyncthing() error {
 	if c, err := a.client(); err == nil {
 		_, _ = meta.Reconcile(ctx, c)
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -584,7 +593,7 @@ func (a *App) pair(ctx context.Context, c *syncthing.Client, id, name string) er
 		return err
 	}
 	logx.Printf("paired device %s (%s)", d.Name, id[:7])
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -622,7 +631,7 @@ func (a *App) AllowJoin(id string) error {
 		return err
 	}
 	logx.Printf("allowed device %s as one of the user's PCs", id[:7])
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -635,7 +644,7 @@ func (a *App) IgnoreJoin(id string) error {
 		return err
 	}
 	meta.IgnorePC(id)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -663,7 +672,7 @@ func (a *App) RemoveDevice(id string) (bool, error) {
 		return told, err
 	}
 	logx.Printf("unlinked device %s (told: %v)", id[:min(7, len(id))], told)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return told, nil
 }
 
@@ -700,14 +709,14 @@ func (a *App) BackupNow() error {
 		res, err := runBackup(ctx, func(p backup.Progress) {
 			if time.Since(last) > 150*time.Millisecond {
 				last = time.Now()
-				runtime.EventsEmit(a.ctx, "backup:progress", p)
+				a.emit("backup:progress", p)
 			}
 		}, nil)
 		if err != nil {
-			runtime.EventsEmit(a.ctx, "backup:done", map[string]any{"error": err.Error()})
+			a.emit("backup:done", map[string]any{"error": err.Error()})
 			return
 		}
-		runtime.EventsEmit(a.ctx, "backup:done", res)
+		a.emit("backup:done", res)
 	}()
 	return nil
 }
