@@ -52,6 +52,10 @@ type Found struct {
 	ModGame string   `json:"modGame,omitempty"`
 	ModKey  string   `json:"modKey,omitempty"`
 	Warn    []string `json:"warn,omitempty"`
+
+	// RuntimeData: the data folder of a console runtime or launcher (see
+	// IsRuntimeData). It is only ever suggested, never added on its own.
+	RuntimeData bool `json:"runtimeData,omitempty"`
 }
 
 var placeholders = map[string]string{
@@ -94,7 +98,12 @@ func tooBroad() map[string]bool {
 
 // Scan resolves every manifest entry against this PC and returns the games
 // found, plus unrecognised folders in Saved Games and Documents\My Games.
-func Scan(entries []Entry) []Found {
+func Scan(entries []Entry) []Found { return ScanWith(entries, nil) }
+
+// ScanWith is Scan that also looks in the game folders launchers registered
+// for runtime data folders to suggest (those in %APPDATA% and %LOCALAPPDATA%
+// are always looked at).
+func ScanWith(entries []Entry, registered []RegisteredDir) []Found {
 	userName := currentUserName()
 	broad := tooBroad()
 	ex := newExistCache()
@@ -276,6 +285,21 @@ func Scan(entries []Entry) []Found {
 			if !covered && !strings.EqualFold(e.Name(), "desktop.ini") {
 				out = append(out, Found{Name: e.Name(), Path: d})
 			}
+		}
+	}
+
+	// Runtime data folders (a console runtime's or launcher's data\<title ID>
+	// folders): suggested like the heuristic finds above, never added on their own.
+	for _, r := range runtimeDataFolders(registered, broad) {
+		covered := false
+		for _, f := range out {
+			if paths.Within(r.path, f.Path) || paths.Within(f.Path, r.path) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, Found{Name: r.name, Path: r.path, RuntimeData: true})
 		}
 	}
 

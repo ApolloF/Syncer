@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ApolloF/syncer/internal/backup"
@@ -83,5 +84,60 @@ func TestUserLinesDontBringProgramsBack(t *testing.T) {
 		if got := m.Ignored(rel); got != want {
 			t.Errorf("%s ignored = %v, want %v (lines %q)", rel, got, want, lines)
 		}
+	}
+}
+
+// A runtime's data folder (CNF\data, a launcher's data folder) skips crash
+// dumps, logs, lock files, temp folders and saves.bak-* copies; other
+// folders keep theirs, and the user's own exclusions still apply.
+func TestRuntimeDataIgnores(t *testing.T) {
+	defer paths.SetRootForTest(paths.Roaming, t.TempDir())()
+	data, plain := t.TempDir(), t.TempDir()
+	for _, d := range []string{filepath.Join(data, `7952987A\saves`), filepath.Join(plain, "saves")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeExclusions("gta-6", data)
+	writeExclusions("other", plain)
+
+	got := readIgnores(filepath.Join(data, ".stignore"))
+	for _, p := range []string{"*.dmp", "*.log", "*.lock", "temp", "saves.bak-*"} {
+		if !slices.Contains(got, p) {
+			t.Errorf("runtime data folder's .stignore lacks %q: %q", p, got)
+		}
+	}
+	if other := readIgnores(filepath.Join(plain, ".stignore")); slices.Contains(other, "*.log") || slices.Contains(other, "temp") {
+		t.Errorf("a folder that isn't runtime data skips its logs: %q", other)
+	}
+
+	// A user's own "*.log" isn't written twice.
+	if _, err := store.UpdateSettings(func(s *store.Settings) { s.Exclude[dismissKey(data)] = []string{"*.LOG", "notes"} }); err != nil {
+		t.Fatal(err)
+	}
+	lines := folderIgnores(store.LoadSettings(), "gta-6", data)
+	n := 0
+	for _, l := range lines {
+		if strings.EqualFold(l, "*.log") {
+			n++
+		}
+	}
+	if n != 1 || !slices.Contains(lines, "notes") {
+		t.Errorf("folderIgnores = %q, want *.log once and the user's notes", lines)
+	}
+
+	// The backup skips them too.
+	m := backup.Folder{Path: data, Runtime: true}.Matcher()
+	for rel, want := range map[string]bool{
+		`7952987A\crash-1.dmp`: true, "crashes.log": true, `7952987A\playtime.lock`: true,
+		`7952987A\temp\x.bin`: true, `saves.bak-2026-12-13\a.sav`: true, `7952987A\saves.bak-20261213-1521\a.sav`: true,
+		`7952987A\saves\slot1.sav`: false, `7952987A\settings.ini`: false, `achievements\a.txt`: false,
+	} {
+		if m.Ignored(rel) != want {
+			t.Errorf("backup ignores %s = %v, want %v", rel, !want, want)
+		}
+	}
+	if (backup.Folder{Path: plain}).Matcher().Ignored("crashes.log") {
+		t.Error("the backup of an ordinary folder skips its logs")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -198,6 +199,37 @@ func TestAPIGameStatus(t *testing.T) {
 	}
 	if e := c.call("gameStatus", map[string]any{})["error"]; e == nil {
 		t.Error("gameStatus without anything must fail")
+	}
+}
+
+// A launcher's game gets the status of its runtime's data folder, which
+// lies in the folder it registered, whatever the folder is called.
+func TestAPIGameStatusRuntimeData(t *testing.T) {
+	game := t.TempDir()
+	data := filepath.Join(game, `CNF\data`)
+	other := filepath.Join(t.TempDir(), "data")
+	for _, d := range []string{data, other} {
+		if err := os.MkdirAll(filepath.Join(d, `7952987A\saves`), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := filepath.Join(game, "saves")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := startTest(t, &fakeBackend{fs: []apiFolder{
+		{ID: "rt", Label: "data", Path: data},
+		{ID: "elsewhere", Label: "data", Path: other},
+		{ID: "plain", Label: "saves", Path: plain},
+	}})
+	c := dial(t, name)
+	c.call("registerGames", map[string]any{"games": []map[string]any{{"title": "GTA 6", "dir": game}}})
+	for _, params := range []map[string]any{{"dir": game}, {"title": "GTA 6"}} {
+		res := c.call("gameStatus", params)["result"].(map[string]any)
+		fs := res["folders"].([]any)
+		if len(fs) != 1 || fs[0].(map[string]any)["id"] != "rt" {
+			t.Errorf("gameStatus %v = %v, want only the runtime data folder", params, fs)
+		}
 	}
 }
 

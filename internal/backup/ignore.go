@@ -36,6 +36,11 @@ var ProgramTypes = []string{"*.exe", "*.dll", "*.scr", "*.com", "*.msi", "*.bat"
 	"*.wsc", "*.psd1",
 	"*.library-ms", "*.searchConnector-ms", "*.jar", "*.msc", "*.msp", "*.application", "*.settingcontent-ms"}
 
+// RuntimeDataIgnores are skipped in the data folder of a console runtime or
+// launcher (see discover.IsRuntimeData): crash dumps, logs, lock files, temp
+// folders and the saves.bak-* copies the runtime makes of its saves.
+var RuntimeDataIgnores = []string{"*.dmp", "*.log", "*.lock", "temp", "saves.bak-*"}
+
 // SteamMarker is the file Steam Cloud writes into the save folders it keeps.
 const SteamMarker = "steam_autocloud.vdf"
 
@@ -60,6 +65,9 @@ func (f Folder) Matcher() *Matcher {
 	var types []string
 	if !f.Mod {
 		types = ProgramTypes
+	}
+	if f.Runtime {
+		types = append(append([]string(nil), types...), RuntimeDataIgnores...)
 	}
 	return loadMatcher(f.Path, types, f.Exclude)
 }

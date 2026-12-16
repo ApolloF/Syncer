@@ -48,6 +48,9 @@ type Folder struct {
 	Solo bool `json:"-"`
 	// Mod: a mod folder, whose programs and scripts are backed up too.
 	Mod bool `json:"-"`
+	// Runtime: the data folder of a console runtime or launcher, whose crash
+	// dumps, logs and the like are skipped (see RuntimeDataIgnores).
+	Runtime bool `json:"-"`
 	// Scoped limits the backup to the files in Only (paths relative to
 	// Path, forward slashes): a folder that holds much more than what
 	// Syncer looks after, like a game folder with deployed mods in it.

@@ -203,7 +203,7 @@ func (a *App) ScanGames(refresh bool) ([]GameView, error) {
 	if refresh {
 		mods.Forget()
 	}
-	found := append(discover.Scan(es), modFounds(store.LoadSettings())...)
+	found := append(discover.ScanWith(es, registeredDirs()), modFounds(store.LoadSettings())...)
 	a.mu.Lock()
 	a.lastScan = found
 	a.mu.Unlock()

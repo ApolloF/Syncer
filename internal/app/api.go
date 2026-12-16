@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -543,15 +544,21 @@ func (s *apiServer) match(g apiGame, fs []apiFolder) []apiFolder {
 		names = append(names, g.Title)
 	}
 	names = append(names, discover.ManifestNames(g.SteamAppID, g.Dir)...)
+	dirs := []string{}
 	if g.Dir != "" {
-		s.mu.Lock()
-		for _, r := range s.games {
-			if r.Dir != "" && strings.EqualFold(filepath.Clean(r.Dir), filepath.Clean(g.Dir)) {
-				names = append(names, r.Title)
-			}
-		}
-		s.mu.Unlock()
+		dirs = append(dirs, g.Dir)
 	}
+	s.mu.Lock()
+	for _, r := range s.games {
+		sameDir := g.Dir != "" && r.Dir != "" && strings.EqualFold(filepath.Clean(r.Dir), filepath.Clean(g.Dir))
+		if sameDir {
+			names = append(names, r.Title)
+		}
+		if r.Dir != "" && (sameDir || g.Title != "" && discover.SameGame(r.Title, g.Title)) {
+			dirs = append(dirs, r.Dir)
+		}
+	}
+	s.mu.Unlock()
 	out := []apiFolder{}
 	for _, f := range fs {
 		// Deployed mods only change through an audited update, never
@@ -564,6 +571,16 @@ func (s *apiServer) match(g apiGame, fs []apiFolder) []apiFolder {
 				out = append(out, f)
 				break
 			}
+		}
+	}
+	// A runtime's data folder (CNF\data) belongs to the game whose registered
+	// folder it lies in, whatever it is called.
+	for _, f := range fs {
+		if f.Kind != "" || slices.ContainsFunc(out, func(o apiFolder) bool { return o.ID == f.ID }) {
+			continue
+		}
+		if slices.ContainsFunc(dirs, func(d string) bool { return paths.Within(d, f.Path) }) && discover.IsRuntimeData(f.Path) {
+			out = append(out, f)
 		}
 	}
 	return out
@@ -862,6 +879,22 @@ func (b appBackend) open() error {
 // ---- running it ----
 
 func launcherGamesFile() string { return filepath.Join(paths.AppDir(), "launcher-games.json") }
+
+// registeredDirs are the game folders launchers registered (registerGames),
+// read from the file the API keeps them in.
+func registeredDirs() []discover.RegisteredDir {
+	var games []apiGame
+	if data, err := os.ReadFile(launcherGamesFile()); err == nil {
+		_ = json.Unmarshal(data, &games)
+	}
+	var out []discover.RegisteredDir
+	for _, g := range games {
+		if g.Dir != "" {
+			out = append(out, discover.RegisteredDir{Title: g.Title, Dir: g.Dir})
+		}
+	}
+	return out
+}
 
 // apiToggled wakes serveAPI when the setting that allows the launcher API
 // changes (see kickAPI).

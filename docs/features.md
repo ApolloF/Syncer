@@ -70,6 +70,8 @@ Paths are stored relative to Windows known folders (Documents, Saved Games, AppD
 
 A save folder you add yourself may also be outside those folders, as some games keep their saves next to the game (`D:\Games\<game>\saves`). It can't be resolved on another PC, so it's shared without its path: your other PCs list it under the games they can sync, and there you choose where its saves are on that PC. Drives, Windows and Program Files, store libraries (`steamapps`, `XboxGames`), other users' profiles and linked folders are still refused.
 
+Console runtimes and launchers keep a game's data in `<folder>\<8-digit title ID>\saves` (for example `CNF\data` next to the game, or `%APPDATA%\<launcher>\data`). Syncer suggests such a folder on the Games page, in `%APPDATA%`, `%LOCALAPPDATA%` and the game folders a launcher registered (to depth two), but never adds one on its own. The whole folder is the unit, not just `saves`, and its crash dumps, logs, lock files, `temp` folder and `saves.bak-*` copies are skipped for syncing and the backup.
+
 Syncer stores its settings in `%APPDATA%\Syncer`. It reads Syncthing's API key from Syncthing's own `config.xml` whenever it needs it and never saves a copy.
 
 ## Security
