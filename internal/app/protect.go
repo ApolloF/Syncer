@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/conflict"
 	"github.com/ApolloF/syncer/internal/fsx"
@@ -236,7 +234,7 @@ func (a *App) ResolveConflict(id, copyRel string, useCopy bool) error {
 	if err := a.resolveConflict(id, copyRel, useCopy); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -263,13 +261,13 @@ func (a *App) ResolveConflicts(id, device string) (int, error) {
 	for _, c := range cs {
 		if err := a.resolveConflictWith(id, c.Copy, device != "", keep, where); err != nil {
 			if n > 0 {
-				runtime.EventsEmit(a.ctx, "changed")
+				a.emit("changed")
 			}
 			return n, fmt.Errorf("%s: %w", c.Rel, err)
 		}
 		n++
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return n, nil
 }
 

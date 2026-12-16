@@ -330,3 +330,34 @@ func TestLoadFallsBackToDefaultsWhenNothingWasEverRead(t *testing.T) {
 		t.Errorf("want defaults, got %+v", s)
 	}
 }
+
+func TestLauncherAPIOff(t *testing.T) {
+	root := t.TempDir()
+	defer paths.SetRootForTest(paths.Roaming, root)()
+	dir := filepath.Join(root, "Syncer")
+	if LauncherAPIOff() {
+		t.Error("no settings yet: on")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("reading created %s", dir)
+	}
+	for content, off := range map[string]bool{
+		`{"theme":"dark","noLauncherAPI":true}`: true,
+		`{"noLauncherAPI":false}`:               false,
+		`{"noLauncherAPI":"yes"}`:               false,
+		`{not json`:                             false,
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := LauncherAPIOff(); got != off {
+			t.Errorf("%s: off = %v, want %v", content, got, off)
+		}
+	}
+	if es, _ := os.ReadDir(dir); len(es) != 1 {
+		t.Errorf("reading left files behind: %v", es)
+	}
+}

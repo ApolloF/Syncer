@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/conflict"
 	"github.com/ApolloF/syncer/internal/logx"
@@ -155,7 +153,7 @@ func (a *App) SwitchDecision(id, rel string) error {
 	logx.Printf("conflict in %s: switched %s to the version from %s", f.Label, d.Rel, cmpOr(d.Other, "the other PC"))
 	decided(store.Decision{Folder: id, Rel: d.Rel, Kept: d.Other, Other: d.Kept, Put: put, OtherMod: putMod})
 	a.forgetConflicts()
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 

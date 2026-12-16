@@ -111,6 +111,8 @@ Section
     SetOutPath $INSTDIR
 
     !insertmacro wails.files
+    # The command-line tool for scripts (docs/cli.md), built by wails.json's post-build hook.
+    File "..\..\bin\syncer-cli.exe"
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -135,6 +137,7 @@ Section "uninstall"
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}.old*" # left by an update until nothing used it
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}.new"
+    Delete "$INSTDIR\syncer-cli.exe"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"

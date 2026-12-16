@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
@@ -99,11 +97,11 @@ func (a *App) sessionLoop(ctx context.Context) {
 			if !store.LoadSettings().NoHoldWhilePlaying {
 				holdSync(ctx, true)
 			}
-			runtime.EventsEmit(a.ctx, "changed")
+			a.emit("changed")
 		case ended:
 			logx.Printf("game exited")
 			holdSync(ctx, false)
-			runtime.EventsEmit(a.ctx, "changed")
+			a.emit("changed")
 			go a.afterGame(ctx)
 		}
 		sleep(ctx, sessionEvery)

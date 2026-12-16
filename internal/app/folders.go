@@ -362,7 +362,7 @@ func (a *App) AddFolder(label, path string) error {
 	_, _ = meta.Reconcile(ctx, c)
 	_ = syncPause(ctx, c) // added mid-pause: it waits too
 	logx.Printf("added folder %s (%s)", label, path)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -377,7 +377,7 @@ func (a *App) AddBackupOnly(label, path string) error {
 	if _, err := addBackupOnly(label, path, currentSynced()); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -444,7 +444,7 @@ func (a *App) AddBackupOnlyMany(items []NewFolder) (BulkResult, error) {
 		r.Added = append(r.Added, filepath.Clean(it.Path))
 	}
 	if len(r.Added) > 0 {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 	return r, nil
 }
@@ -515,7 +515,7 @@ func (a *App) share(ctx context.Context, c *syncthing.Client, id, label, path st
 	_, _ = meta.Reconcile(ctx, c)
 	_ = syncPause(ctx, c) // added mid-pause: it waits too
 	logx.Printf("added folder %s (%s)", label, path)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -569,7 +569,7 @@ func (a *App) SetFolderSync(id string, on bool) error {
 			delete(s.BackupOnly, id)
 			delete(s.NoBackup, id)
 		})
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 		return err
 	}
 
@@ -579,7 +579,7 @@ func (a *App) SetFolderSync(id string, on bool) error {
 	if _, err := a.stopSync(ctx, c, id); err != nil && !isHistoryError(err) {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -700,7 +700,7 @@ func (a *App) RemoveFolder(id string, deleteBackup bool) (string, error) {
 			return "", err
 		}
 		logx.Printf("removed %s", lf.Label)
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 		return removeMessage(deleteBackup, other), nil
 	}
 	c, err := a.client()
@@ -751,7 +751,7 @@ func (a *App) RemoveFolder(id string, deleteBackup bool) (string, error) {
 		unlock = nil
 		if err != nil {
 			_, _ = meta.Reconcile(ctx, c)
-			runtime.EventsEmit(a.ctx, "changed")
+			a.emit("changed")
 			return "", fmt.Errorf("stopped syncing, but the backup wasn't deleted: %w", err)
 		}
 	}
@@ -759,7 +759,7 @@ func (a *App) RemoveFolder(id string, deleteBackup bool) (string, error) {
 	// PC's split, which needs that lock.
 	_, _ = meta.Reconcile(ctx, c)
 	logx.Printf("removed %s (backup deleted: %v)", cmpOr(f.Label, id), deleteBackup)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return removeMessage(deleteBackup, other), nil
 }
 
@@ -858,7 +858,7 @@ func (a *App) SetFolderBackup(id string, on bool) error {
 		}
 	})
 	if err == nil {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 	return err
 }
@@ -915,7 +915,7 @@ func (a *App) stopSyncWhere(what string, match func(discover.Class) bool) (int, 
 		n++
 	}
 	if n > 0 {
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 	}
 	return n, firstErr
 }
@@ -1097,7 +1097,7 @@ func (a *App) RemoveUninstalled() (int, error) {
 	}
 	_, _ = meta.Reconcile(ctx, c)
 	logx.Printf("stopped syncing %d games that aren't installed", n)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return n, nil
 }
 

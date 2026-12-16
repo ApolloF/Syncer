@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
@@ -42,7 +40,7 @@ func (a *App) UndoAll(o UndoOptions) (UndoReport, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Minute)
 	defer cancel()
 	rep, err := undoAll(ctx, o)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return rep, err
 }
 

@@ -1,8 +1,8 @@
 # Syncer launcher API
 
-> Part of every build again from v1.1.0 (v1.0.x left it out). It is on by default; with *Settings → Launchers → Let game launchers use Syncer* off, the named pipe isn't opened and `--api` exits at once, so a launcher sees the same as with no Syncer running. Mod folders (`kind` below) only show up while *Settings → Mods → Mod support* is on.
+> Part of every build again from v1.1.0 (v1.0.x left it out). It is on by default; with *Settings → Launchers → Let Seaglass and scripts use Syncer* off, the named pipe isn't opened and `--api` exits at once, so a launcher sees the same as with no Syncer running. Mod folders (`kind` below) only show up while *Settings → Mods → Mod support* is on.
 
-A local API for game launchers (such as [Seaglass](https://github.com/ApolloF/Seaglass)): show a game's save status, sync saves before a game starts, back them up after it exits, and deal with conflicts.
+A local API for game launchers (such as [Seaglass](https://github.com/ApolloF/Seaglass)), scripts and tools: show a game's save status, sync saves before a game starts, back them up after it exits, deal with conflicts, and set up save folders without the window ([Configuration](#configuration)). `syncer-cli.exe` ([cli.md](cli.md)) uses it from a terminal.
 
 ## Connecting
 
@@ -10,6 +10,7 @@ A local API for game launchers (such as [Seaglass](https://github.com/ApolloF/Se
 - **Who serves it:** the Syncer window, while it runs (including in the tray). Otherwise start `Syncer.exe --api`: it serves the same pipe without a window and exits after a minute without connections (after any backup it started has finished). When the pipe is already served, `--api` exits right away.
 - **Finding Syncer.exe:** the `DisplayIcon` value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ApolloFSyncer`, or `%LOCALAPPDATA%\Programs\Syncer\Syncer.exe`.
 - **Clients should check the server:** `GetNamedPipeServerProcessId`, then compare the owner of that process with the current user, so another account can't pose as Syncer.
+- **Who can use it:** any program running as the current Windows user, without asking: Syncer shows no confirmation for calls through the pipe. Each configuration change is written to Syncer's activity log (*Settings → Activity log*) as `api: <method> <folder id or path> …`. To keep every program out, turn the switch above off.
 
 ## Messages
 
@@ -44,8 +45,12 @@ Errors use the standard codes (`-32700` parse error, `-32600` invalid request, `
 | `accounts` | – | `{enabled, active?, accounts: [{id, name, color?, active}], split: [{game, label, accounts}]}` |
 | `switchAccount` | `{id}` | `true` once that account's saves are in place on this PC |
 | `launcherData` | `{launcher, path}` | `{id?, label?, sync, backup, added, dismissed, error?, repaired?}` |
+| `cli` | `{args: [string], cwd?}` | `{protocol, output}` (see [Configuration](#configuration)) |
 
-**Folder:** `{id, label, path, sync, backup, state, needBytes, errors, problem?, conflicts, exists, modified?, backedUp?, newerOn?, newerAt?, newerCanGet?, kind?, account?}`.
+**Folder:** `{id, label, path, sync, backup, state, needBytes, errors, problem?, conflicts, exists, modified?, backedUp?, newerOn?, newerAt?, newerCanGet?, kind?, account?, skipped, runtimeData}`.
+
+- `skipped`: file patterns this PC neither syncs nor backs up in the folder (`setSkipped`).
+- `runtimeData`: the folder is a console runtime's data folder (`<folder>\<8-digit title ID>\saves`).
 
 - `problem`: what keeps Syncthing from syncing the folder, in plain words (it stopped the folder, or some files can't be synced). Set exactly when Syncer counts the folder as having an issue.
 
@@ -54,6 +59,33 @@ Errors use the standard codes (`-32700` parse error, `-32600` invalid request, `
 - `newerOn`: another PC backed up a newer save that hasn't arrived here yet. Syncer takes it from that PC's backup by itself when it safely can (the saves here are exactly what this PC last backed up, no game runs, and that PC's whole backup has arrived through Google Drive). `newerCanGet`: it wasn't, but `getNewer` can take it now.
 - `kind`: set for mod folders: `mods` (Vortex's installed mods), `mods-profiles` (its load orders), `mods-deployed` (mods deployed into the game's folder). `gameStatus` never returns deployed-mods folders, and `syncNow` doesn't apply their updates: that only happens from Syncer's window.
 - `account`: the game has separate saves per account and this folder holds this account's (the one playing on this PC). Its `id` is `<game>.u-<account>`; the other accounts' saves aren't listed.
+
+## Configuration
+
+What the Games page and a folder's settings do, for scripts and tools. These calls don't ask for confirmation (see *Who can use it* above). None of them deletes saves or backups, or touches accounts, linked PCs or the Google sign-in: deleting stays in Syncer's window. Paths must be full paths (`-32602` otherwise). An older Syncer answers `-32601` (unknown method).
+
+| Method | Params | Result |
+|---|---|---|
+| `suggestions` | `{refresh?}` | `[{label, path, runtimeData, kind?}]` |
+| `addFolder` | `{label?, path, sync?}` (`sync` defaults to `true`) | the new *Folder* |
+| `removeFolder` | `{id}` | `true` |
+| `setSkipped` | `{id, patterns: [string]}` | `true` |
+| `setFolderSync` | `{id, on}` | `true` |
+| `setFolderBackup` | `{id, on}` | `true` |
+| `pause` | `{until}` (unix seconds) | `true` |
+| `resume` | – | `true` |
+| `restorePoints` | `{id}` | `{latest: {by?, from?}, points: [{at, by?, from?}]}` |
+| `restore` | `{id, point?}` | `{files}` |
+
+- **suggestions** lists what the Games page offers to add: save folders found on this PC that aren't synced or backed up yet, without the ones the user removed or stopped syncing. Mod folders (`kind`) are among them only while mod support is on. `refresh` updates the game database first.
+- **addFolder** adds a folder as the Games page does, with the same checks (it must exist, not be a drive, a Windows or program folder, and not overlap a folder already added). `sync: false` backs it up without syncing. A folder that is backed up only gets its sync turned on. Without `label` it is named after the game found there, else after the folder. A mod folder from `suggestions` is added as the Mods page does (only with sync on). Adding can take a while: a big folder joining one shared with other PCs is snapshotted first (up to 35 minutes).
+- **removeFolder** stops syncing and backing up the folder on this PC. Its saves and its backup stay, and Syncer doesn't add it again by itself.
+- **setSkipped** replaces the folder's skipped patterns (`*.log`, `Screenshots`); an empty list skips nothing. The rules are those of the folder's settings in the window (at most 200 characters, no `#`, `!`, `//` or `(?d)` at the start, nothing that skips every file).
+- **setFolderSync** `on: false` keeps the folder as backed up only and never touches its files; `on: true` syncs it again. **setFolderBackup** turns its backup on or off.
+- **pause** pauses syncing and automatic backups until `until`, which must be in the future and at most 7 days ahead. A scheduled task ends it on time. **resume** ends it now.
+- **restorePoints** lists the folder's restore points, newest first; `at` is the point's time in unix seconds, `by` the PC that made it.
+- **restore** puts the backup back into the folder: the restore point at `point` (an `at` from `restorePoints`), or the latest backup without it. Every file it replaces is kept first as a new restore point. `files` is how many files it wrote.
+- **cli** is what `syncer-cli.exe` sends: the command line as typed (`args`) and the folder it was typed in (`cwd`, a full path, for relative paths). Syncer turns it into one of the methods above and returns that method's result as `output`, or for `help` the list of commands as text. A command it doesn't know, or wrong arguments, give `-32602`.
 
 ### Notes
 

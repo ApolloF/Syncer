@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/accounts"
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/discover"
@@ -110,14 +108,14 @@ func (a *App) runAutoAdd() {
 		return
 	}
 	if len(added) > 0 {
-		runtime.EventsEmit(a.ctx, "toast", "Now syncing new games: "+strings.Join(added, ", "))
+		a.emit("toast", "Now syncing new games: "+strings.Join(added, ", "))
 	}
 	if len(backedUp) > 0 {
-		runtime.EventsEmit(a.ctx, "toast", "Backing up new games OneDrive or Ubisoft Connect already syncs: "+strings.Join(backedUp, ", "))
+		a.emit("toast", "Backing up new games OneDrive or Ubisoft Connect already syncs: "+strings.Join(backedUp, ", "))
 	}
 	if len(added)+len(backedUp) > 0 {
-		runtime.EventsEmit(a.ctx, "changed")
-		runtime.EventsEmit(a.ctx, "games:added")
+		a.emit("changed")
+		a.emit("games:added")
 	}
 }
 

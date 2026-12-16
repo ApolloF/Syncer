@@ -341,6 +341,21 @@ func LoadSettings() Settings {
 	return s
 }
 
+// LauncherAPIOff reports whether the user turned the local API off
+// (NoLauncherAPI). It only reads that one setting and changes nothing on
+// disk, for syncer-cli. A missing or unreadable file counts as on: the pipe
+// decides then.
+func LauncherAPIOff() bool {
+	b, err := os.ReadFile(filepath.Join(paths.Root(paths.Roaming), "Syncer", "settings.json"))
+	if err != nil {
+		return false
+	}
+	var s struct {
+		NoLauncherAPI bool `json:"noLauncherAPI"`
+	}
+	return json.Unmarshal(b, &s) == nil && s.NoLauncherAPI
+}
+
 // loadSettings is LoadSettings; locked says the caller holds the settings
 // lock. A file that can't be read is an error, and a caller about to save
 // must stop on it: defaults would replace the real settings.

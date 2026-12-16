@@ -230,13 +230,14 @@
 <div class="card flush list">
   <div class="item">
     <div class="grow">
-      <div class="name">Let game launchers use Syncer</div>
+      <div class="name">Let Seaglass and scripts use Syncer</div>
       <div class="faint small">
         Launchers such as Seaglass can show a game's save status, sync its saves before it starts, back them up after it exits,
-        and have Syncer sync their own data (playtime, achievements, settings). Turning this off leaves the data Syncer already syncs below as it is.
+        and have Syncer sync their own data (playtime, achievements, settings). Scripts and tools can add and set up save folders,
+        pause, back up and restore with syncer-cli, without asking. Turning this off leaves the data Syncer already syncs below as it is.
       </div>
     </div>
-    <Toggle checked={!o?.settings.noLauncherAPI} label="Let game launchers use Syncer" onchange={(v) => save({ noLauncherAPI: !v })} />
+    <Toggle checked={!o?.settings.noLauncherAPI} label="Let Seaglass and scripts use Syncer" onchange={(v) => save({ noLauncherAPI: !v })} />
   </div>
 </div>
   <LauncherData />

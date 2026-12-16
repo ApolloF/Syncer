@@ -109,6 +109,18 @@ type apiFolder struct {
 	// Account: the game has separate saves per account, and these are this
 	// account's (the one playing on this PC).
 	Account string `json:"account,omitempty"`
+	// Skipped: file patterns this PC neither syncs nor backs up (setSkipped).
+	Skipped []string `json:"skipped"`
+	// RuntimeData: a console runtime's data folder (<title id>\saves inside).
+	RuntimeData bool `json:"runtimeData"`
+}
+
+// apiSuggestion is a save folder found on this PC that isn't added yet.
+type apiSuggestion struct {
+	Label       string `json:"label"`
+	Path        string `json:"path"`
+	RuntimeData bool   `json:"runtimeData"`
+	Kind        string `json:"kind,omitempty"` // mod folders, as in apiFolder
 }
 
 // apiAccounts describes the accounts (separate saves per person).
@@ -136,7 +148,8 @@ func folderFromView(v FolderView) apiFolder {
 	return apiFolder{ID: v.ID, Label: v.Label, Path: v.Path, Sync: v.Sync, Backup: v.Backup, State: v.State,
 		NeedBytes: v.NeedBytes, Errors: v.Errors, Problem: v.Problem, Conflicts: v.Conflicts, Exists: v.Exists, Modified: v.Modified,
 		BackedUp: v.BackedUp, NewerOn: v.NewerOn, NewerAt: v.NewerAt, NewerCanGet: v.NewerCanGet,
-		Kind: v.Kind, Account: v.Account}
+		Kind: v.Kind, Account: v.Account, Skipped: append([]string{}, v.Exclude...),
+		RuntimeData: v.Kind == "" && discover.IsRuntimeData(v.Path)}
 }
 
 type apiSyncResult struct {
@@ -176,6 +189,19 @@ type apiBackend interface {
 	accounts() apiAccounts
 	switchAccount(ctx context.Context, id string) error
 	launcherData(ctx context.Context, launcher, path string) (apiLauncherData, error)
+
+	// Configuration (docs/api.md): what the Games page and a folder's
+	// settings do. Nothing here deletes saves or backups.
+	suggestions(refresh bool) ([]apiSuggestion, error)
+	addFolder(label, path string, sync bool) (apiFolder, error)
+	removeFolder(id string) error
+	setSkipped(id string, patterns []string) error
+	setFolderSync(id string, on bool) error
+	setFolderBackup(id string, on bool) error
+	pause(until int64) error
+	resume() error
+	restorePoints(id string) (RestorePointsView, error)
+	restore(id string, point int64) (int, error)
 }
 
 // ---- the server ----
@@ -531,8 +557,172 @@ func (s *apiServer) call(ctx context.Context, ac *apiConn, method string, raw js
 	case "subscribe":
 		s.subscribe(ac)
 		return true, nil
+
+	case "cli":
+		return s.cli(ctx, ac, raw)
+	}
+	if res, rerr, ok := s.configure(method, raw); ok {
+		return res, rerr
 	}
 	return nil, &rpcError{rpcMethodNotFound, "unknown method " + method}
+}
+
+// apiID is the params of the methods that take one folder id.
+type apiID struct {
+	ID string `json:"id"`
+}
+
+func (p apiID) check() *rpcError {
+	if p.ID == "" {
+		return &rpcError{rpcInvalidParams, "give the folder id"}
+	}
+	return nil
+}
+
+// configure runs the configuration methods (ok: method is one of them).
+// Each change is logged, as it may come from any program the user runs.
+func (s *apiServer) configure(method string, raw json.RawMessage) (res any, rerr *rpcError, ok bool) {
+	done := func(err error) (any, *rpcError, bool) {
+		if err != nil {
+			return nil, failed(err), true
+		}
+		return true, nil, true
+	}
+	switch method {
+	case "suggestions":
+		p, perr := rpcParams[struct {
+			Refresh bool `json:"refresh"`
+		}](raw)
+		if perr != nil {
+			return nil, perr, true
+		}
+		out, err := s.b.suggestions(p.Refresh)
+		if err != nil {
+			return nil, failed(err), true
+		}
+		if out == nil {
+			out = []apiSuggestion{}
+		}
+		return out, nil, true
+
+	case "addFolder":
+		p, perr := rpcParams[struct {
+			Label string `json:"label"`
+			Path  string `json:"path"`
+			Sync  *bool  `json:"sync"`
+		}](raw)
+		if perr != nil {
+			return nil, perr, true
+		}
+		if p.Path == "" || !filepath.IsAbs(p.Path) {
+			return nil, &rpcError{rpcInvalidParams, "give the folder's full path"}, true
+		}
+		syncIt := p.Sync == nil || *p.Sync
+		logx.Printf("api: addFolder %s (sync: %v)", p.Path, syncIt)
+		f, err := s.b.addFolder(strings.TrimSpace(p.Label), filepath.Clean(p.Path), syncIt)
+		if err != nil {
+			return nil, failed(err), true
+		}
+		return f, nil, true
+
+	case "removeFolder":
+		p, perr := rpcParams[apiID](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		logx.Printf("api: removeFolder %s (the backup stays)", p.ID)
+		return done(s.b.removeFolder(p.ID))
+
+	case "setSkipped":
+		p, perr := rpcParams[struct {
+			apiID
+			Patterns []string `json:"patterns"`
+		}](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		logx.Printf("api: setSkipped %s %q", p.ID, p.Patterns)
+		return done(s.b.setSkipped(p.ID, p.Patterns))
+
+	case "setFolderSync", "setFolderBackup":
+		p, perr := rpcParams[struct {
+			apiID
+			On *bool `json:"on"`
+		}](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr == nil && p.On == nil {
+			perr = &rpcError{rpcInvalidParams, "give on: true or false"}
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		logx.Printf("api: %s %s %v", method, p.ID, *p.On)
+		if method == "setFolderSync" {
+			return done(s.b.setFolderSync(p.ID, *p.On))
+		}
+		return done(s.b.setFolderBackup(p.ID, *p.On))
+
+	case "pause":
+		p, perr := rpcParams[struct {
+			Until int64 `json:"until"`
+		}](raw)
+		if perr == nil && p.Until <= 0 {
+			perr = &rpcError{rpcInvalidParams, "give until, in unix seconds"}
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		logx.Printf("api: pause until %s", time.Unix(p.Until, 0).Format(time.DateTime))
+		return done(s.b.pause(p.Until))
+
+	case "resume":
+		logx.Printf("api: resume")
+		return done(s.b.resume())
+
+	case "restorePoints":
+		p, perr := rpcParams[apiID](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		v, err := s.b.restorePoints(p.ID)
+		if err != nil {
+			return nil, failed(err), true
+		}
+		return v, nil, true
+
+	case "restore":
+		p, perr := rpcParams[struct {
+			apiID
+			Point int64 `json:"point"`
+		}](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr == nil && p.Point < 0 {
+			perr = &rpcError{rpcInvalidParams, "point is a restore point's time in unix seconds, or 0 for the latest"}
+		}
+		if perr != nil {
+			return nil, perr, true
+		}
+		logx.Printf("api: restore %s (point %d)", p.ID, p.Point)
+		n, err := s.b.restore(p.ID, p.Point)
+		if err != nil {
+			return nil, failed(err), true
+		}
+		return map[string]int{"files": n}, nil, true
+	}
+	return nil, nil, false
 }
 
 // match finds the save folders of a game: by its title, the names the game
@@ -862,6 +1052,121 @@ func (b appBackend) switchAccount(_ context.Context, id string) error {
 func (b appBackend) launcherData(ctx context.Context, launcher, path string) (apiLauncherData, error) {
 	return b.a.launcherData(ctx, launcher, path)
 }
+
+// suggestions are what the Games page offers to add: found folders not yet
+// synced or backed up, without the ones the user removed or stopped syncing.
+// Mod folders are among them only while mod support is on.
+func (b appBackend) suggestions(refresh bool) ([]apiSuggestion, error) {
+	gs, err := b.a.ScanGames(refresh)
+	if err != nil {
+		return nil, err
+	}
+	out := []apiSuggestion{}
+	for _, g := range gs {
+		if g.SyncedBy != "" || g.Dismissed {
+			continue
+		}
+		out = append(out, apiSuggestion{Label: g.Name, Path: g.Path, Kind: g.Kind,
+			RuntimeData: g.Kind == "" && discover.IsRuntimeData(g.Path)})
+	}
+	return out, nil
+}
+
+// addFolder adds a folder as the Games page does: synced (or, without sync,
+// backed up only), or a found mod folder as the Mods page does. Without a
+// label it is named after the game the scan found there.
+func (b appBackend) addFolder(label, path string, syncIt bool) (apiFolder, error) {
+	var err error
+	if m, ok := modAt(path); ok {
+		if !syncIt {
+			return apiFolder{}, errors.New("a mod folder can only be added with sync on")
+		}
+		err = b.a.AddModFolder(m.Key())
+	} else {
+		if label == "" {
+			label = filepath.Base(path)
+			b.a.mu.Lock()
+			found := b.a.lastScan
+			b.a.mu.Unlock()
+			if found == nil {
+				_, _ = b.a.ScanGames(false)
+				b.a.mu.Lock()
+				found = b.a.lastScan
+				b.a.mu.Unlock()
+			}
+			for _, f := range found {
+				if strings.EqualFold(filepath.Clean(f.Path), path) {
+					label = f.Name
+					break
+				}
+			}
+		}
+		if syncIt {
+			err = b.a.AddFolder(label, path)
+		} else {
+			err = b.a.AddBackupOnly(label, path)
+		}
+	}
+	if err != nil {
+		return apiFolder{}, err
+	}
+	fs, _ := b.folders(context.Background())
+	for _, f := range fs {
+		if strings.EqualFold(filepath.Clean(f.Path), path) {
+			return f, nil
+		}
+	}
+	return apiFolder{Label: label, Path: path, Sync: syncIt, Backup: true, Skipped: []string{}}, nil
+}
+
+// modAt finds the mod folder at path, if the Mods page would offer it.
+func modAt(path string) (mods.Found, bool) {
+	s := store.LoadSettings()
+	if !modsOn(s) {
+		return mods.Found{}, false
+	}
+	for _, f := range mods.Detect() {
+		if f.Kind == mods.KindDeployed && !s.SyncDeployedMods {
+			continue
+		}
+		if strings.EqualFold(filepath.Clean(f.Path), path) {
+			return f, true
+		}
+	}
+	return mods.Found{}, false
+}
+
+// removeFolder takes a folder out of Syncer on this PC; its saves and its
+// backup stay.
+func (b appBackend) removeFolder(id string) error {
+	_, err := b.a.RemoveFolder(id, false)
+	return err
+}
+
+func (b appBackend) setSkipped(id string, patterns []string) error {
+	return b.a.SetExclusions(id, patterns)
+}
+
+func (b appBackend) setFolderSync(id string, on bool) error { return b.a.SetFolderSync(id, on) }
+
+func (b appBackend) setFolderBackup(id string, on bool) error {
+	if _, err := folderByID(id); err != nil {
+		return err
+	}
+	return b.a.SetFolderBackup(id, on)
+}
+
+func (b appBackend) pause(until int64) error { return b.a.Pause(until) }
+func (b appBackend) resume() error           { return b.a.Resume() }
+
+func (b appBackend) restorePoints(id string) (RestorePointsView, error) {
+	if _, err := folderByID(id); err != nil {
+		return RestorePointsView{}, err
+	}
+	return b.a.RestorePoints(id), nil
+}
+
+func (b appBackend) restore(id string, point int64) (int, error) { return b.a.Restore(id, point) }
 
 func (b appBackend) open() error {
 	if b.window {

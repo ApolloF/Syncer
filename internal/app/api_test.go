@@ -23,6 +23,7 @@ type fakeBackend struct {
 	fs     []apiFolder
 	synced []string
 	opened int
+	calls  []string // configuration methods called, with their arguments
 }
 
 func (f *fakeBackend) status(context.Context) apiStatus {
@@ -34,7 +35,9 @@ func (f *fakeBackend) folders(context.Context) ([]apiFolder, error) {
 	return append([]apiFolder(nil), f.fs...), nil
 }
 func (f *fakeBackend) syncNow(_ context.Context, ids []string) []apiSyncResult {
+	f.mu.Lock()
 	f.synced = append(f.synced, ids...)
+	f.mu.Unlock()
 	var out []apiSyncResult
 	for _, id := range ids {
 		out = append(out, apiSyncResult{ID: id, Done: true, State: "idle"})
@@ -68,6 +71,69 @@ func (f *fakeBackend) launcherData(_ context.Context, launcher, path string) (ap
 		return apiLauncherData{}, fmt.Errorf("the folder must be in AppData")
 	}
 	return apiLauncherData{ID: "seaglass", Label: launcher, Sync: true, Backup: true, Added: true}, nil
+}
+
+func (f *fakeBackend) record(call string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, strings.TrimSpace(fmt.Sprintln(append([]any{call}, args...)...)))
+}
+
+func (f *fakeBackend) lastCall() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) == 0 {
+		return ""
+	}
+	return f.calls[len(f.calls)-1]
+}
+
+var errUnknownFolder = fmt.Errorf("unknown folder")
+
+// known fails like Syncer does for a folder id it doesn't have ("zzz").
+func known(id string) error {
+	if id == "zzz" {
+		return errUnknownFolder
+	}
+	return nil
+}
+
+func (f *fakeBackend) suggestions(refresh bool) ([]apiSuggestion, error) {
+	f.record("suggestions", refresh)
+	return []apiSuggestion{{Label: "Hades", Path: `C:\Users\x\Saved Games\Hades`}}, nil
+}
+func (f *fakeBackend) addFolder(label, path string, sync bool) (apiFolder, error) {
+	f.record("addFolder", label, "|", path, "|", sync)
+	return apiFolder{ID: "hades", Label: label, Path: path, Sync: sync, Backup: true}, nil
+}
+func (f *fakeBackend) removeFolder(id string) error { f.record("removeFolder", id); return known(id) }
+func (f *fakeBackend) setSkipped(id string, patterns []string) error {
+	f.record("setSkipped", id, patterns)
+	return known(id)
+}
+func (f *fakeBackend) setFolderSync(id string, on bool) error {
+	f.record("setFolderSync", id, on)
+	return known(id)
+}
+func (f *fakeBackend) setFolderBackup(id string, on bool) error {
+	f.record("setFolderBackup", id, on)
+	return known(id)
+}
+func (f *fakeBackend) pause(until int64) error {
+	f.record("pause", until)
+	if until > time.Now().Add(maxPause+time.Minute).Unix() {
+		return fmt.Errorf("a pause can last a week at most")
+	}
+	return nil
+}
+func (f *fakeBackend) resume() error { f.record("resume"); return nil }
+func (f *fakeBackend) restorePoints(id string) (RestorePointsView, error) {
+	f.record("restorePoints", id)
+	return RestorePointsView{Points: []RestorePoint{{At: 1700000000}}}, known(id)
+}
+func (f *fakeBackend) restore(id string, point int64) (int, error) {
+	f.record("restore", id, point)
+	return 3, known(id)
 }
 
 type client struct {
@@ -286,5 +352,120 @@ func TestAPILauncherData(t *testing.T) {
 	r := c.call("launcherData", map[string]any{"launcher": "Seaglass", "path": `C:\Users\x\AppData\Roaming\Seaglass\Profile`})["result"].(map[string]any)
 	if r["id"] != "seaglass" || r["sync"] != true || r["added"] != true {
 		t.Errorf("launcherData = %v", r)
+	}
+}
+
+func TestAPIConfiguration(t *testing.T) {
+	b := &fakeBackend{}
+	name, _ := startTest(t, b)
+	c := dial(t, name)
+	until := time.Now().Add(time.Hour).Unix()
+	for _, tc := range []struct {
+		method string
+		params any
+		call   string // what the backend was asked
+	}{
+		{"suggestions", map[string]any{"refresh": true}, "suggestions true"},
+		{"addFolder", map[string]any{"label": " Hades ", "path": `C:\Saves\Hades\`}, `addFolder Hades | C:\Saves\Hades | true`},
+		{"addFolder", map[string]any{"path": `C:\Saves\Hades`, "sync": false}, `addFolder  | C:\Saves\Hades | false`},
+		{"removeFolder", map[string]any{"id": "hades"}, "removeFolder hades"},
+		{"setSkipped", map[string]any{"id": "hades", "patterns": []string{"*.log"}}, "setSkipped hades [*.log]"},
+		{"setSkipped", map[string]any{"id": "hades"}, "setSkipped hades []"},
+		{"setFolderSync", map[string]any{"id": "hades", "on": false}, "setFolderSync hades false"},
+		{"setFolderBackup", map[string]any{"id": "hades", "on": true}, "setFolderBackup hades true"},
+		{"pause", map[string]any{"until": until}, fmt.Sprint("pause ", until)},
+		{"resume", nil, "resume"},
+		{"restorePoints", map[string]any{"id": "hades"}, "restorePoints hades"},
+		{"restore", map[string]any{"id": "hades"}, "restore hades 0"},
+		{"restore", map[string]any{"id": "hades", "point": 1700000000}, "restore hades 1700000000"},
+	} {
+		r := c.call(tc.method, tc.params)
+		if r["error"] != nil || r["result"] == nil {
+			t.Errorf("%s %v = %v", tc.method, tc.params, r)
+		}
+		if got := b.lastCall(); got != tc.call {
+			t.Errorf("%s %v asked the backend %q, want %q", tc.method, tc.params, got, tc.call)
+		}
+	}
+	if r := c.call("restore", map[string]any{"id": "hades"})["result"].(map[string]any); r["files"].(float64) != 3 {
+		t.Errorf("restore = %v", r)
+	}
+	if r := c.call("suggestions", nil)["result"].([]any); len(r) != 1 {
+		t.Errorf("suggestions = %v", r)
+	}
+
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{"suggestions", map[string]any{"refresh": "yes"}},
+		{"addFolder", map[string]any{"label": "Hades"}},
+		{"addFolder", map[string]any{"path": `Saves\Hades`}},
+		{"removeFolder", map[string]any{}},
+		{"setSkipped", map[string]any{"patterns": []string{"*.log"}}},
+		{"setSkipped", map[string]any{"id": "hades", "patterns": "*.log"}},
+		{"setFolderSync", map[string]any{"id": "hades"}},
+		{"setFolderBackup", map[string]any{"on": true}},
+		{"pause", map[string]any{}},
+		{"pause", map[string]any{"until": "tomorrow"}},
+		{"restorePoints", nil},
+		{"restore", map[string]any{"id": "hades", "point": -1}},
+	} {
+		e, _ := c.call(tc.method, tc.params)["error"].(map[string]any)
+		if e == nil || e["code"].(float64) != rpcInvalidParams {
+			t.Errorf("%s %v = %v, want bad params", tc.method, tc.params, e)
+		}
+	}
+	// A valid call that doesn't work says why.
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{"removeFolder", map[string]any{"id": "zzz"}},
+		{"setFolderSync", map[string]any{"id": "zzz", "on": true}},
+		{"pause", map[string]any{"until": time.Now().Add(30 * 24 * time.Hour).Unix()}},
+		{"restore", map[string]any{"id": "zzz"}},
+	} {
+		e, _ := c.call(tc.method, tc.params)["error"].(map[string]any)
+		if e == nil || e["code"].(float64) != rpcFailed || e["message"] == "" {
+			t.Errorf("%s %v = %v, want a failure", tc.method, tc.params, e)
+		}
+	}
+}
+
+// Nothing in the API deletes saves or backups: removing a folder keeps its
+// backup, and the UI's delete actions have no method.
+func TestAPICantDelete(t *testing.T) {
+	for _, file := range []string{"api.go", "apicli.go"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		for _, never := range []string{"DeleteSaves", "DeleteOtherBackup", "ForgetEverywhere", "backup.Forget(", "forgetBackup("} {
+			if strings.Contains(src, never) {
+				t.Errorf("%s uses %s", file, never)
+			}
+		}
+		for _, call := range strings.Split(src, "RemoveFolder(")[1:] {
+			if args, _, _ := strings.Cut(call, ")"); !strings.HasSuffix(args, ", false") {
+				t.Errorf("%s calls RemoveFolder(%s)", file, args)
+			}
+		}
+	}
+}
+
+func TestFolderFromView(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(filepath.Join(data, `7952987A\saves`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := folderFromView(FolderView{ID: "rt", Path: data, Exclude: []string{"*.log"}})
+	if !f.RuntimeData || len(f.Skipped) != 1 || f.Skipped[0] != "*.log" {
+		t.Errorf("runtime data folder = %+v", f)
+	}
+	b, _ := json.Marshal(folderFromView(FolderView{ID: "plain", Path: t.TempDir()}))
+	if !strings.Contains(string(b), `"skipped":[]`) || !strings.Contains(string(b), `"runtimeData":false`) {
+		t.Errorf("plain folder = %s", b)
 	}
 }

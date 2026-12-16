@@ -6,6 +6,9 @@
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
+  "postBuildHooks": {
+    "windows/amd64": "go build -trimpath -ldflags \"-s -w\" -o syncer-cli.exe ../../cmd/syncer-cli"
+  },
   "author": {
     "name": "ApolloF",
     "email": "me@apollof.nl"

@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/paths"
@@ -91,13 +89,13 @@ func (a *App) DeleteSaves(id, confirm string, noBackupOK bool) (string, error) {
 		}
 		if err != nil {
 			if isHistoryError(err) {
-				runtime.EventsEmit(a.ctx, "changed")
+				a.emit("changed")
 				err = fmt.Errorf("couldn't keep the backup history of %s, so nothing was deleted (it no longer syncs on this PC): %w", label, err)
 			}
 			return id, err
 		}
 		stillThere += ", but " + label + " no longer syncs on this PC (turn Sync back on to share it again)"
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 		// Deleting a folder Syncthing still has would delete it on every PC.
 		fs, err := c.Folders(ctx)
 		if err != nil {
@@ -122,7 +120,7 @@ func (a *App) DeleteSaves(id, confirm string, noBackupOK bool) (string, error) {
 	logx.Printf("moved the saves of %s (%s) to the Recycle Bin", label, path)
 	a.forgetConflicts()
 	a.forgetDetails()
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return id, nil
 }
 

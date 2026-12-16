@@ -4,7 +4,7 @@ Installed copies update themselves from the newest *published* GitHub release, s
 
 1. Make sure `main` is green and has what you want to ship.
 2. Tag it and push the tag: `git tag v1.2.0 && git push origin v1.2.0`. Use `v1.2.0-rc1` for a release candidate (it is marked as a pre-release and is never offered by the updater).
-3. CI (`build`) tests and builds both files, then signs `SHA256SUMS.txt` with the release key, and creates a **draft** release with `Syncer-amd64-installer.exe`, `Syncer.exe`, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`, and records build provenance for the two exes.
+3. CI (`build`) tests and builds the files, then signs `SHA256SUMS.txt` with the release key, and creates a **draft** release with `Syncer-amd64-installer.exe`, `Syncer.exe`, `syncer-cli.exe`, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`, and records build provenance for the three exes. The installer installs `syncer-cli.exe` too.
 4. Download the draft's assets and check them:
    - `sha256sum -c SHA256SUMS.txt` (or `Get-FileHash`) matches the files.
    - `go run ./tools/release-sign -verify SHA256SUMS.txt -tag v1.2.0 -pubfile internal/update/pubkey.go` accepts the signature (CI runs the same check on the signature it makes, and fails the release if it doesn't pass). Installed copies only update to a release that passes this.

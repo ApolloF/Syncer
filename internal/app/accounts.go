@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/accounts"
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/conflict"
@@ -194,11 +192,7 @@ func (a *App) withEnv(fn func(ctx context.Context, c *syncthing.Client, env acco
 }
 
 // emitChanged tells the window to refresh (the --api helper has none).
-func (a *App) emitChanged() {
-	if !a.headless && a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "changed")
-	}
-}
+func (a *App) emitChanged() { a.emit("changed") }
 
 // ---- views -------------------------------------------------------------------
 

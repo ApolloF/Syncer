@@ -188,7 +188,7 @@ func (a *App) SignInGoogle() (string, error) {
 	}
 	recordGoogle(nil)
 	logx.Printf("signed in to Google as %s; backups go to its Drive", account)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	go func() {
 		if err := a.BackupNow(); err != nil && !errors.Is(err, backup.ErrBusy) {
 			logx.Printf("backup after signing in: %v", err)
@@ -222,7 +222,7 @@ func (a *App) SignOutGoogle() error {
 		return err
 	}
 	logx.Printf("signed out of Google")
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	if revokeErr != nil {
 		logx.Printf("revoking Google access: %v", revokeErr)
 		return errNotRevoked

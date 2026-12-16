@@ -11,8 +11,6 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/discover"
 	"github.com/ApolloF/syncer/internal/logx"
@@ -285,7 +283,7 @@ func (a *App) SetExclusions(id string, patterns []string) error {
 		return err
 	}
 	logx.Printf("exclusions of %s: %s", f.Label, cmpOr(strings.Join(pats, ", "), "none"))
-	defer runtime.EventsEmit(a.ctx, "changed")
+	defer a.emit("changed")
 	if _, backupOnly := store.LoadSettings().BackupOnly[id]; backupOnly {
 		return nil
 	}

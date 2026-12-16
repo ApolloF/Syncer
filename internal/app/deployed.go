@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -269,7 +267,7 @@ func (a *App) addDeployedSource(f mods.Found) error {
 	if err := a.becomeSource(ctx, c, st.MyID, id, f.Label(), f.Game, f.Root, f.Rel, f.Path, f.GameDir, false); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -320,7 +318,7 @@ func (a *App) MakeModSource(id string) error {
 	if err := a.becomeSource(ctx, c, st.MyID, id, cmpOr(f.Label, id), mf.Game, mf.Root, mf.Rel, f.Path, mods.GameDir(mf.Game), true); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -672,7 +670,7 @@ func (a *App) HandOverMods(id string) error {
 	if err := demoteSource(ctx, c, id, f, src); err != nil {
 		return err
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -786,7 +784,7 @@ func (a *App) holdAllDeployed(why string) {
 			holdMods(ctx, c, id, heldOff, why)
 		}
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 }
 
 var (
@@ -864,7 +862,7 @@ func (a *App) joinDeployed(ctx context.Context, c *syncthing.Client, v meta.Avai
 	enableSync()
 	_, _ = meta.Reconcile(ctx, c)
 	logx.Printf("receiving deployed mods %s (%s) from %s; nothing applied yet", label, v.Path, src.Name)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -1213,7 +1211,7 @@ func (a *App) ApplyModUpdate(id string, ok ApplyConfirm) error {
 			{Name: "Game files recorded", OK: true, Detail: fmt.Sprintf("%d files", len(outside))},
 			{Name: "Game's own files it replaces kept", OK: true, Detail: fmt.Sprintf("%d files", len(p.replaces))},
 		}})
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	started = true
 	go a.runApply(p, outside)
 	return nil
@@ -1222,7 +1220,7 @@ func (a *App) ApplyModUpdate(id string, ok ApplyConfirm) error {
 // runApply lets the update sync, then checks it.
 func (a *App) runApply(p *applyPlan, outside map[string]mods.Stamp) {
 	defer applying.done(p.id)
-	defer runtime.EventsEmit(a.ctx, "changed")
+	defer a.emit("changed")
 	limit := 10*time.Minute + time.Duration(p.diff.Bytes/(5<<20))*time.Second // at least 5 MB/s
 	if limit > 2*time.Hour {
 		limit = 2 * time.Hour
@@ -1290,14 +1288,14 @@ func (a *App) runApply(p *applyPlan, outside map[string]mods.Stamp) {
 			scancel()
 		}
 		mods.PruneSnapshots(p.id, 3, 14*24*time.Hour)
-		runtime.EventsEmit(a.ctx, "toast", fmt.Sprintf("Mods for %s updated from %s", p.label, p.src.Name))
+		a.emit("toast", fmt.Sprintf("Mods for %s updated from %s", p.label, p.src.Name))
 		logx.Printf("deployed mods %s: applied the update from %s", p.label, p.src.Name)
 	} else {
 		why := strings.Join(mods.Failed(checks), "; ")
 		entry.Summary = "Update failed its checks: " + why
 		holdMods(context.Background(), nil, p.id, heldCheck, "the last update failed its checks: roll it back or apply it again")
 		updateModSync(p.id, func(m *store.ModSyncState) { m.LastAudit, m.PID = time.Now(), 0 })
-		runtime.EventsEmit(a.ctx, "toast", fmt.Sprintf("The mod update for %s failed its checks; see its audit to roll it back", p.label))
+		a.emit("toast", fmt.Sprintf("The mod update for %s failed its checks; see its audit to roll it back", p.label))
 		logx.Printf("deployed mods %s: the update failed its checks: %s", p.label, why)
 	}
 	mods.LogAudit(entry)
@@ -1585,7 +1583,7 @@ func (a *App) RollbackMods(id, stamp string) error {
 		Summary: fmt.Sprintf("Rolled back the update of %s", sn.Created.Local().Format("2 Jan 15:04"))})
 	if !ok {
 		holdMods(ctx, c, id, heldCheck, "the rollback failed its checks: "+strings.Join(mods.Failed(checks), "; "))
-		runtime.EventsEmit(a.ctx, "changed")
+		a.emit("changed")
 		return errors.New("rolled back, but some checks failed: see the audit")
 	}
 	_ = saveInv(id, "applied", prev)
@@ -1596,7 +1594,7 @@ func (a *App) RollbackMods(id, stamp string) error {
 	})
 	_ = applyExclusions(ctx, c, id, folderIgnores(store.LoadSettings(), id, f.Path))
 	logx.Printf("deployed mods %s: rolled back to %s", cmpOr(f.Label, id), sn.Stamp)
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 
@@ -1702,7 +1700,7 @@ func (a *App) ReleaseModHold(id string) error {
 		}
 		updateModSync(id, func(m *store.ModSyncState) { m.Phase, m.Held, m.HeldBy, m.Handover = phasePending, "", "", "" })
 	}
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
 

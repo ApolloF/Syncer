@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/ApolloF/syncer/internal/accounts"
 	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/logx"
@@ -203,7 +201,7 @@ func (a *App) AdoptBackup(id, label, path string, restore bool) (int, error) {
 	}
 	a.forgetOthers()
 	a.forgetDetails()
-	defer runtime.EventsEmit(a.ctx, "changed")
+	defer a.emit("changed")
 	logx.Printf("added %s (%s) from the backup %s", label, path, id)
 	ctx, cancel := joinCtx(a.ctx)
 	defer cancel()
@@ -263,6 +261,6 @@ func (a *App) DeleteOtherBackup(id, confirm string) error {
 	}
 	logx.Printf("deleted the backup of %s (%s)", label, id)
 	a.forgetOthers()
-	runtime.EventsEmit(a.ctx, "changed")
+	a.emit("changed")
 	return nil
 }
