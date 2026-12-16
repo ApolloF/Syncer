@@ -99,13 +99,18 @@ jobs:
         # OAuth client. Mods (off by default) and the launcher API are settings. The personal build
         # (wails build -tags personal) is made locally, with GDRIVE_CLIENT_ID /
         # GDRIVE_CLIENT_SECRET passed as -X main.gdriveClientID / gdriveClientSecret.
-        run: wails build -clean -nsis -trimpath -ldflags "-s -w -X main.version=$env:SYNCER_VERSION"
+        # wails.json's post-build hook builds syncer-cli.exe next to it, before the installer.
+        run: |
+          wails build -clean -nsis -trimpath -ldflags "-s -w -X main.version=$env:SYNCER_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path build/bin/syncer-cli.exe)) { throw "syncer-cli.exe wasn't built" }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Syncer
           path: |
             build/bin/Syncer.exe
+            build/bin/syncer-cli.exe
             build/bin/Syncer-amd64-installer.exe
 
   release:
@@ -135,7 +140,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum Syncer.exe Syncer-amd64-installer.exe | tee SHA256SUMS.txt
+        run: sha256sum Syncer.exe syncer-cli.exe Syncer-amd64-installer.exe | tee SHA256SUMS.txt
 
       - name: Sign the checksums
         # The app installs only an exe whose hash is in a sums file signed with
@@ -161,6 +166,7 @@ jobs:
         with:
           subject-path: |
             dist/Syncer.exe
+            dist/syncer-cli.exe
             dist/Syncer-amd64-installer.exe
 
       - name: Draft release
@@ -175,5 +181,6 @@ jobs:
           files: |
             dist/Syncer-amd64-installer.exe
             dist/Syncer.exe
+            dist/syncer-cli.exe
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.sig

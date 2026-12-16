@@ -77,7 +77,7 @@ var cliCommands = []cliCommand{
 	{name: "folders", method: "games",
 		about: "every save folder Syncer looks after, with its id"},
 	{name: "suggestions", usage: "[--refresh]", method: "suggestions", flags: map[string]bool{"refresh": false},
-		about: "save folders found on this PC that aren't added yet (--refresh: update the game database first)",
+		about:  "save folders found on this PC that aren't added yet (--refresh: update the game database first)",
 		params: func(in cliInput) (any, error) { return map[string]any{"refresh": in.has("refresh")}, nil }},
 	{name: "folder add", usage: "<path> [--label L] [--backup-only]", method: "addFolder", min: 1, max: 1,
 		flags: map[string]bool{"label": true, "backup-only": false},
