@@ -662,6 +662,7 @@ export namespace app {
 	    modGame?: string;
 	    modKey?: string;
 	    warn?: string[];
+	    runtimeData?: boolean;
 	    syncedBy: string;
 	    installed: boolean;
 	    dismissed: boolean;
@@ -693,6 +694,7 @@ export namespace app {
 	        this.modGame = source["modGame"];
 	        this.modKey = source["modKey"];
 	        this.warn = source["warn"];
+	        this.runtimeData = source["runtimeData"];
 	        this.syncedBy = source["syncedBy"];
 	        this.installed = source["installed"];
 	        this.dismissed = source["dismissed"];

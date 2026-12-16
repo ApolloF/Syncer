@@ -29,6 +29,11 @@ func TestWantAutoOnlyInstalled(t *testing.T) {
 	if !wantAuto(g, s, yes) {
 		t.Error("\"only installed\" on: an installed game wasn't added")
 	}
+	rt := g
+	rt.RuntimeData = true
+	if wantAuto(rt, s, yes) {
+		t.Error("a runtime's data folder was added on its own: it is only suggested")
+	}
 	s.Dismissed[dismissKey(g.Path)] = true
 	if wantAuto(g, s, yes) {
 		t.Error("dismissed game added")

@@ -57,7 +57,7 @@ Errors use the standard codes (`-32700` parse error, `-32600` invalid request, `
 
 ### Notes
 
-- **gameStatus** matches folders by the game's title, the names the game database (Ludusavi manifest) has for its Steam app or install folder, and the title a launcher registered for that install folder. Emulator save folders (`Game (RUNE saves)`) count as their game. `known: false` means Syncer has no saves for it.
+- **gameStatus** matches folders by the game's title, the names the game database (Ludusavi manifest) has for its Steam app or install folder, and the title a launcher registered for that install folder, plus a runtime's data folder (`<folder>\<8-digit title ID>\saves`) that lies inside a folder the launcher registered for the game. Emulator save folders (`Game (RUNE saves)`) count as their game. `known: false` means Syncer has no saves for it.
 - **syncNow** asks Syncthing to rescan each synced folder and waits until the folder is idle with nothing left to fetch. `done: false` after the timeout means it's still catching up (for example, the other PC is offline). Backup-only folders report `done: true, state: "not-synced"`; paused folders report `state: "paused"`.
 - **backupNow** runs the same incremental backup as *Back up now*. With `wait`, it returns once the backup has finished or the timeout has passed (`finished: false`).
 - **resolveConflict** keeps one version: with `useCopy` the conflict copy replaces the file, otherwise the current file stays. The other version goes to backup history, never deleted.

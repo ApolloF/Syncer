@@ -124,7 +124,7 @@ func (a *App) runAutoAdd() {
 func wantAuto(g discover.Found, s store.Settings, installed func(string) bool) bool {
 	// Folders over the size limit are left for the user to add by hand: they
 	// are more often a misdetection (mods, caches, a whole install).
-	if !g.Known || g.Files == 0 || (s.AutoAddMaxGB > 0 && g.Size > int64(s.AutoAddMaxGB)<<30) {
+	if !g.Known || g.RuntimeData || g.Files == 0 || (s.AutoAddMaxGB > 0 && g.Size > int64(s.AutoAddMaxGB)<<30) {
 		return false
 	}
 	if g.SteamCloud && !s.IncludeSteamCloud {

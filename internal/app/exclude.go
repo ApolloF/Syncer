@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/ApolloF/syncer/internal/backup"
+	"github.com/ApolloF/syncer/internal/discover"
 	"github.com/ApolloF/syncer/internal/logx"
 	"github.com/ApolloF/syncer/internal/meta"
 	"github.com/ApolloF/syncer/internal/mods"
@@ -116,6 +117,13 @@ func programsAllowed(s store.Settings, id string) bool { return modKind(s, id) !
 func folderIgnores(s store.Settings, id, path string) []string {
 	kind := modKind(s, id)
 	lines := withSyncIgnores(kind, s.Exclude[dismissKey(path)])
+	if kind == "" && discover.IsRuntimeData(path) {
+		for _, p := range backup.RuntimeDataIgnores {
+			if !slices.ContainsFunc(lines, func(o string) bool { return strings.EqualFold(o, p) }) {
+				lines = append(lines, p)
+			}
+		}
+	}
 	if kind == mods.KindDeployed {
 		lines = append(lines, deployedScope(id, path)...)
 	}
