@@ -10,8 +10,8 @@ require (
 	github.com/energye/systray v1.0.3
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/syndtr/goleveldb v1.0.1-0.20220721030215-126854af5e6d
-	github.com/wailsapp/wails/v2 v2.17.1
-	golang.org/x/sys v0.50.0
+	github.com/wailsapp/wails/v2 v2.17.2
+	golang.org/x/sys v0.51.0
 )
 
 require (
