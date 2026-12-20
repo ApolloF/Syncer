@@ -35,8 +35,9 @@ const (
 	protocol       = 1        // the API version this CLI speaks (status.protocol)
 	maxLine        = 16 << 20 // bytes in one answer
 	defaultTimeout = 2 * time.Minute
-	longTimeout    = 35 * time.Minute // adding a folder, syncing, backing up, restoring
+	longTimeout    = 35 * time.Minute // adding a folder, syncing, backing up, restoring, switching account
 	startTimeout   = 30 * time.Second
+	maxStdin       = 1 << 20 // bytes of JSON params read by call --stdin
 )
 
 // Exit codes (docs/cli.md).
@@ -63,6 +64,7 @@ type env struct {
 	me       *windows.SID // the current user
 	cwd      string
 	startFor time.Duration // how long to wait for a started Syncer
+	stdin    io.Reader
 	stdout   io.Writer
 	stderr   io.Writer
 }
@@ -75,7 +77,7 @@ func main() {
 		os.Exit(exitFailed)
 	}
 	os.Exit(run(os.Args[1:], env{pipe: pipeName, off: store.LauncherAPIOff, start: startSyncer, me: me.User.Sid,
-		cwd: cwd, startFor: startTimeout, stdout: os.Stdout, stderr: os.Stderr}))
+		cwd: cwd, startFor: startTimeout, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}))
 }
 
 // run does one command and returns the exit code.
@@ -89,7 +91,7 @@ func run(args []string, e env) int {
 		fmt.Fprintln(e.stderr, err)
 		return exitUsage
 	}
-	method, params, err := request(args, e.cwd)
+	method, params, err := request(args, e.cwd, e.stdin)
 	if err != nil {
 		fmt.Fprintln(e.stderr, err)
 		return exitUsage
@@ -198,22 +200,24 @@ func parseDuration(s string) (time.Duration, error) {
 }
 
 // timeoutFor is how long to wait for a command by default: Syncer's own
-// limits for the commands that can take long.
+// limits for the commands that can take long. Moving a big game's saves
+// between accounts, or saving them as a restore point first, takes a while.
 func timeoutFor(args []string) time.Duration {
 	if len(args) == 0 {
 		return defaultTimeout
 	}
 	switch strings.ToLower(args[0]) {
-	case "sync", "backup", "restore":
+	case "sync", "backup", "restore", "snapshot", "get-newer", "account":
 		return longTimeout
 	case "folder":
-		if len(args) > 1 && strings.EqualFold(args[1], "add") {
+		if len(args) > 1 && (strings.EqualFold(args[1], "add") || strings.EqualFold(args[1], "accept")) {
 			return longTimeout
 		}
 	case "call":
 		if len(args) > 1 {
 			switch args[1] {
-			case "addFolder", "syncNow", "backupNow", "restore":
+			case "addFolder", "acceptWaiting", "syncNow", "backupNow", "restore", "snapshot", "getNewer",
+				"switchAccount", "splitGame", "mergeGame":
 				return longTimeout
 			}
 		}
@@ -221,19 +225,42 @@ func timeoutFor(args []string) time.Duration {
 	return defaultTimeout
 }
 
-// request is the API call for args: "call <method> [json]" as it is,
-// anything else as the cli method, which Syncer parses.
-func request(args []string, cwd string) (string, json.RawMessage, error) {
+// request is the API call for args: "call <method> [json | --stdin]" as it
+// is (--stdin: the params come from stdin, which keeps PowerShell from
+// stripping the quotes out of them), anything else as the cli method, which
+// Syncer parses.
+func request(args []string, cwd string, stdin io.Reader) (string, json.RawMessage, error) {
 	if len(args) > 0 && args[0] == "call" {
-		if len(args) < 2 || len(args) > 3 || args[1] == "" {
-			return "", nil, errors.New("usage: syncer-cli call <method> [json params]")
+		if len(args) < 2 || len(args) > 3 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+			return "", nil, errors.New("usage: syncer-cli call <method> [json params | --stdin]")
 		}
 		var params json.RawMessage
 		if len(args) == 3 {
-			if !json.Valid([]byte(args[2])) {
+			raw := []byte(args[2])
+			if args[2] == "--stdin" {
+				if stdin == nil {
+					return "", nil, errors.New("no standard input to read the params from")
+				}
+				b, err := io.ReadAll(io.LimitReader(stdin, maxStdin+1))
+				if err != nil {
+					return "", nil, fmt.Errorf("reading the params: %w", err)
+				}
+				if len(b) > maxStdin {
+					return "", nil, errors.New("the params are too long")
+				}
+				raw = bytes.TrimSpace(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))) // PowerShell may send a BOM
+				if len(raw) == 0 {
+					return args[1], nil, nil
+				}
+			}
+			if !json.Valid(raw) {
+				if args[2] != "--stdin" {
+					// Windows PowerShell drops the quotes inside an argument.
+					return "", nil, errors.New("the params aren't valid JSON (in PowerShell, pipe them in: '{\"id\":\"x\"}' | syncer-cli call <method> --stdin)")
+				}
 				return "", nil, errors.New("the params aren't valid JSON")
 			}
-			params = json.RawMessage(args[2])
+			params = json.RawMessage(raw)
 		}
 		return args[1], params, nil
 	}

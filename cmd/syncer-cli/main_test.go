@@ -151,8 +151,10 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"nope"}, exitUsage, "", "unknown command \"nope\"\n"},
 		{[]string{"call", "status"}, exitOK, "{\n  \"games\": 2,\n  \"protocol\": 1\n}\n", ""},
 		{[]string{"call", "nope", `{"a":1}`}, exitFailed, "", "unknown method nope\n"},
-		{[]string{"call"}, exitUsage, "", "usage: syncer-cli call <method> [json params]\n"},
-		{[]string{"call", "status", "{bad"}, exitUsage, "", "the params aren't valid JSON\n"},
+		{[]string{"call"}, exitUsage, "", "usage: syncer-cli call <method> [json params | --stdin]\n"},
+		{[]string{"call", "--stdin"}, exitUsage, "", "usage: syncer-cli call <method> [json params | --stdin]\n"},
+		{[]string{"call", "status", "{bad"}, exitUsage, "",
+			"the params aren't valid JSON (in PowerShell, pipe them in: '{\"id\":\"x\"}' | syncer-cli call <method> --stdin)\n"},
 		{[]string{"--timeout", "soon", "status"}, exitUsage, "", "--timeout \"soon\" isn't a duration like 30s or 10m\n"},
 	} {
 		e, out, errOut := testEnv(t, pipe)
@@ -268,6 +270,9 @@ func TestTimeouts(t *testing.T) {
 		"status": defaultTimeout, "folders": defaultTimeout, "folder skip a": defaultTimeout, "": defaultTimeout,
 		"folder add x": longTimeout, "FOLDER ADD x": longTimeout, "sync": longTimeout, "backup --wait": longTimeout,
 		"restore a": longTimeout, "call restore": longTimeout, "call status": defaultTimeout,
+		"account switch Sara": longTimeout, "account split a --owner Flo": longTimeout, "accounts": defaultTimeout,
+		"folder accept x": longTimeout, "snapshot a": longTimeout, "get-newer a": longTimeout, "waiting": defaultTimeout,
+		"call switchAccount": longTimeout, "call acceptWaiting": longTimeout, "conflicts": defaultTimeout,
 	} {
 		if got := timeoutFor(strings.Fields(args)); got != want {
 			t.Errorf("%q waits %v, want %v", args, got, want)
@@ -283,6 +288,40 @@ func TestTimeouts(t *testing.T) {
 	for _, bad := range [][]string{{"--timeout"}, {"--timeout", "0"}, {"--timeout=-1m"}} {
 		if _, _, err := splitTimeout(bad); err == nil {
 			t.Errorf("%v: no error", bad)
+		}
+	}
+}
+
+// call <method> --stdin reads the params from standard input, so PowerShell
+// can't strip the quotes out of them.
+func TestCallStdin(t *testing.T) {
+	pipe := testPipe()
+	f := serve(t, pipe, func(method string, params json.RawMessage) answer {
+		return answer{result: true}
+	})
+	for _, tc := range []struct {
+		stdin string
+		code  int
+		sent  string
+	}{
+		{`{"id":"Sara"}`, exitOK, `switchAccount {"id":"Sara"}`},
+		{"\xef\xbb\xbf{\"id\":\"Flo\"}\r\n", exitOK, `switchAccount {"id":"Flo"}`}, // a BOM and a line end, as PowerShell pipes it
+		{"", exitOK, "switchAccount"},
+		{"{id:Sara}", exitUsage, ""},
+	} {
+		e, _, errOut := testEnv(t, pipe)
+		e.stdin = strings.NewReader(tc.stdin)
+		n := len(f.requests())
+		if code := run([]string{"call", "switchAccount", "--stdin"}, e); code != tc.code {
+			t.Errorf("%q = %d (%s), want %d", tc.stdin, code, errOut, tc.code)
+			continue
+		}
+		got := f.requests()
+		switch {
+		case tc.sent == "" && len(got) != n:
+			t.Errorf("%q sent %v", tc.stdin, got[n:])
+		case tc.sent != "" && (len(got) != n+1 || got[n] != tc.sent):
+			t.Errorf("%q sent %v, want %s", tc.stdin, got[n:], tc.sent)
 		}
 	}
 }

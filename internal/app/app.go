@@ -225,6 +225,9 @@ type Overview struct {
 	VersionGaps []VersionGap `json:"versionGaps"`
 	// Waiting: folders from other PCs that wait for the user's OK.
 	Waiting []store.WaitingFolder `json:"waiting"`
+	// Busy: what Syncer is doing that someone waits for (an account switch
+	// started here or from the command line), and what it is at.
+	Busy *Busy `json:"busy"`
 }
 
 // FolderIssue is a synced folder Syncthing has a problem with, and what it is.
@@ -245,6 +248,7 @@ func (a *App) Overview() Overview {
 	o.Target, _ = backupTarget(s)
 	o.Google = googleView(s)
 	o.Features = buildFeatures()
+	o.Busy = busyView()
 	o.Notices = activeNotices(s, st0)
 	o.Syncthing.Installed = syncthing.FindExe() != ""
 	a.mu.Lock()
@@ -688,14 +692,33 @@ func (a *App) PasteText() string {
 // BackupNow runs a backup in the background, streaming "backup:progress" and
 // finishing with "backup:done".
 func (a *App) BackupNow() error {
+	_, err := a.startBackup(nil)
+	return err
+}
+
+// backupOutcome is how a backup startBackup started ended.
+type backupOutcome struct {
+	res *store.BackupRun
+	err error
+}
+
+// startBackup starts a backup of the folders in only (nil: all of them) in
+// the background. The window, if any, sees its progress; the channel gets
+// its outcome.
+func (a *App) startBackup(only map[string]bool) (<-chan backupOutcome, error) {
 	a.mu.Lock()
 	if a.backingUp {
 		a.mu.Unlock()
-		return backup.ErrBusy
+		return nil, backup.ErrBusy
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	a.backingUp, a.cancel = true, cancel
 	a.mu.Unlock()
+	out := make(chan backupOutcome, 1)
 	go func() {
 		defer winx.BackgroundThread()() // low CPU/IO priority, even while a game runs
 		defer func() {
@@ -706,19 +729,21 @@ func (a *App) BackupNow() error {
 			a.forgetDetails()
 		}()
 		last := time.Time{}
-		res, err := runBackup(ctx, func(p backup.Progress) {
+		res, err := runBackupOf(ctx, func(p backup.Progress) {
 			if time.Since(last) > 150*time.Millisecond {
 				last = time.Now()
 				a.emit("backup:progress", p)
 			}
-		}, nil)
+		}, nil, only)
+		out <- backupOutcome{res, err}
 		if err != nil {
+			logx.Printf("backup: %v", err)
 			a.emit("backup:done", map[string]any{"error": err.Error()})
 			return
 		}
 		a.emit("backup:done", res)
 	}()
-	return nil
+	return out, nil
 }
 
 func (a *App) CancelBackup() {

@@ -34,7 +34,7 @@ Then open Syncer: it installs Syncthing with one click if you don't have it, and
 
 Syncer isn't code-signed yet, so Windows may say "Windows protected your PC". Click *More info*, then *Run anyway*.
 
-For scripts and tools, the installer also puts `syncer-cli.exe` next to Syncer: it adds and sets up save folders, pauses, syncs, backs up and restores from a terminal ([cli.md](docs/cli.md)). Syncer's own updates replace only `Syncer.exe`, so run the newest installer to get or update the CLI.
+For scripts and tools, the installer also puts `syncer-cli.exe` next to Syncer: it adds and sets up save folders, takes the ones your other PCs share, pauses, syncs, backs up, takes restore points and restores, settles conflicts and switches accounts from a terminal ([cli.md](docs/cli.md)). Syncer's own updates replace only `Syncer.exe`, so run the newest installer to get or update the CLI.
 
 ## Help
 

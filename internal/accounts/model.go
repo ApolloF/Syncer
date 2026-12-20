@@ -80,9 +80,13 @@ type Record struct {
 	// content under the real name. Every PC splits with the same map, so all
 	// PCs build identical trees.
 	Assign map[string]string `json:"assign,omitempty"`
-	// Fresh are accounts added after the game was split: they start with no
-	// saves (a PC splitting only now gives them an empty folder too).
+	// Fresh are accounts that start with no saves: added after the game was
+	// split, or left empty on purpose when it was (a PC splitting only now
+	// gives them an empty folder too).
 	Fresh []string `json:"fresh,omitempty"`
+	// Owner, if set, is whose saves the game's folder held when it was
+	// split: that account's folder gets them (see placeFor).
+	Owner string `json:"owner,omitempty"`
 	// Files is how many save files each account started with (a split), so
 	// a PC can tell when an account's saves haven't reached it yet.
 	Files int `json:"files,omitempty"`
@@ -463,6 +467,9 @@ func ValidRecord(r Record) bool {
 		seen[a] = true
 	}
 	if r.Kind == KindMerge && !seen[r.Winner] {
+		return false
+	}
+	if r.Owner != "" && !seen[r.Owner] {
 		return false
 	}
 	for _, a := range r.Fresh {

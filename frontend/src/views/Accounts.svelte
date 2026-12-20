@@ -128,7 +128,12 @@
   <p class="muted">Separate saves for everyone who plays on your PCs. Games stay shared until you separate them.</p>
 </header>
 
-{#if v?.op}
+{#if ui.busy}
+  <div class="card notice row" aria-live="polite">
+    <Icon name="refresh" size={16} class="spin" />
+    <span class="grow">{ui.busy.detail}</span>
+  </div>
+{:else if v?.op}
   <div class="card notice row">
     <Icon name="alert" size={16} />
     <span class="grow">

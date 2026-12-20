@@ -25,7 +25,7 @@ import (
 
 func init() {
 	meta.ApplyAccounts = func(ctx context.Context, c *syncthing.Client, me string, others []string) error {
-		_, err := accounts.Apply(ctx, accountsEnv(c, me, others))
+		_, err := accounts.Apply(ctx, accountsEnv(c, me, others, nil))
 		// Another PC split a game this PC syncs: show accounts here too, or
 		// nobody could see or switch whose saves are in use.
 		if st := accounts.Load(); len(st.Splits()) > 0 && !store.LoadSettings().Accounts {
@@ -48,10 +48,12 @@ func historyTarget() string {
 }
 
 // accountsEnv connects the account operations to Syncthing and the backup.
-func accountsEnv(c *syncthing.Client, me string, others []string) accounts.Env {
+// say, if not nil, is told what the operation is doing.
+func accountsEnv(c *syncthing.Client, me string, others []string, say func(string)) accounts.Env {
 	return accounts.Env{
-		ST: c,
-		Me: me,
+		Progress: say,
+		ST:       c,
+		Me:       me,
 		AddFolder: func(ctx context.Context, id, label, path string) error {
 			return meta.AddFolder(ctx, c, id, label, path, me, others)
 		},
@@ -96,16 +98,25 @@ func accountsEnv(c *syncthing.Client, me string, others []string) accounts.Env {
 			return nil
 		},
 		HoldBackups: func(ctx context.Context) (func(), error) {
+			// A running backup (or Google Drive upload, or copy of restore
+			// points) steps aside at its next file and carries on afterwards.
+			release := backup.RequestYield()
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
+			told := false
 			for {
 				if unlock, err := backup.Lock(); err == nil {
-					return unlock, nil
+					return func() { unlock(); release() }, nil
+				}
+				if !told && say != nil {
+					say("Waiting for the backup to pause…")
+					told = true
 				}
 				select {
 				case <-ctx.Done():
-					return nil, errors.New("a backup is running; try again when it's done")
-				case <-time.After(2 * time.Second):
+					release()
+					return nil, errors.New("a backup is running and didn't pause; try again shortly")
+				case <-time.After(250 * time.Millisecond):
 				}
 			}
 		},
@@ -134,14 +145,24 @@ func copyHistories(ctx context.Context) {
 		if !ok {
 			return // no backup to copy from: tried again once there is
 		}
-		progress := false
+		progress, yielded := false, false
 		for to, from := range pending {
 			if err := backup.CopyVersions(ctx, t, from, to); err != nil {
+				if errors.Is(err, backup.ErrYielded) {
+					yielded = true // an account change the user waits for goes first
+					break
+				}
 				logx.Printf("accounts: copy history %s → %s: %v", from, to, err)
 				continue
 			}
 			store.UpdateState(func(st *store.State) { delete(st.HistoryCopies, to) })
 			progress = true
+		}
+		if yielded {
+			// Carries on once that's done (files already copied are skipped).
+			backup.WaitYield(ctx)
+			sleep(ctx, 2*time.Second)
+			continue
 		}
 		if !progress {
 			return
@@ -160,6 +181,12 @@ func noGameRunning() error {
 
 // withEnv runs fn with the account operations' environment.
 func (a *App) withEnv(fn func(ctx context.Context, c *syncthing.Client, env accounts.Env) error) error {
+	return a.withEnvSay(nil, fn)
+}
+
+// withEnvSay is withEnv for an operation someone waits for: say is told
+// what it is doing (see beginBusy).
+func (a *App) withEnvSay(say func(string), fn func(ctx context.Context, c *syncthing.Client, env accounts.Env) error) error {
 	c, err := a.client()
 	if err != nil {
 		return err
@@ -180,7 +207,10 @@ func (a *App) withEnv(fn func(ctx context.Context, c *syncthing.Client, env acco
 			others = append(others, d.DeviceID)
 		}
 	}
-	err = fn(ctx, c, accountsEnv(c, st.MyID, others))
+	err = fn(ctx, c, accountsEnv(c, st.MyID, others, say))
+	if say != nil {
+		say("Telling your other PCs…")
+	}
 	_, _ = meta.Reconcile(ctx, c) // share the change with the other PCs
 	_ = syncPause(ctx, c)         // new folders pause too while syncing is paused
 	meta.RefreshCache(ctx, c)     // backups while Syncthing is down use the new paths
@@ -678,9 +708,12 @@ func (a *App) shareAccounts() {
 
 // SwitchAccount makes id the account playing on this PC: its saves of every
 // split game are put in place (the previous account's are kept in the vault).
+// While it runs, backups step aside and the window and the API show what it
+// is doing (see beginBusy).
 func (a *App) SwitchAccount(id string) error {
 	st := accounts.Load()
-	if _, ok := st.Get(id); !ok {
+	acc, ok := st.Get(id)
+	if !ok {
 		return errors.New("unknown account")
 	}
 	// No game has separate saves: nothing to move, Syncthing not needed.
@@ -697,8 +730,10 @@ func (a *App) SwitchAccount(id string) error {
 	} else if err != errSplit {
 		return err
 	}
-	return a.withEnv(func(ctx context.Context, _ *syncthing.Client, env accounts.Env) error {
-		return accounts.Switch(ctx, env, id)
+	return a.withBusy(busySwitching, "Switching to "+acc.Name+"…", func(say func(string)) error {
+		return a.withEnvSay(say, func(ctx context.Context, _ *syncthing.Client, env accounts.Env) error {
+			return accounts.Switch(ctx, env, id)
+		})
 	})
 }
 
@@ -714,6 +749,13 @@ func (a *App) RetryAccountChange() error {
 // conflict copies (by path, as Conflicts lists them) to accounts: that
 // account gets the copy's version of the file, the others the current one.
 func (a *App) SplitGame(id string, assign map[string]string) error {
+	return a.splitGame(id, assign, "", false)
+}
+
+// splitGame is SplitGame that can also name whose saves the folder holds
+// (owner, "" for nobody in particular) and leave every other account
+// without saves (emptyOthers) instead of giving them a copy.
+func (a *App) splitGame(id string, assign map[string]string, owner string, emptyOthers bool) error {
 	st := accounts.Load()
 	settings := store.LoadSettings()
 	if _, ok := settings.Mods[id]; ok {
@@ -732,72 +774,95 @@ func (a *App) SplitGame(id string, assign map[string]string) error {
 	if l, ok := settings.Launchers[id]; ok {
 		return fmt.Errorf("this is %s's own data; it keeps each account's apart by itself", l)
 	}
-	return a.withEnv(func(ctx context.Context, c *syncthing.Client, env accounts.Env) error {
-		f, err := findFolder(ctx, c, id)
-		if err != nil {
-			return err
+	if owner != "" {
+		if _, ok := st.Get(owner); !ok {
+			return errors.New("unknown account")
 		}
-		ds, err := c.Devices(ctx)
-		if err != nil {
-			return err
+	} else if emptyOthers {
+		return errors.New("say whose saves these are to leave the other accounts empty")
+	}
+	return a.withBusy(busySplitting, "Separating the saves…", func(say func(string)) error {
+		return a.withEnvSay(say, func(ctx context.Context, c *syncthing.Client, env accounts.Env) error {
+			return a.startSplit(ctx, c, env, st, id, assign, owner, emptyOthers)
+		})
+	})
+}
+
+// startSplit records and carries out the split splitGame asked for.
+func (a *App) startSplit(ctx context.Context, c *syncthing.Client, env accounts.Env, st accounts.State, id string, assign map[string]string, owner string, emptyOthers bool) error {
+	live := st.Live()
+	f, err := findFolder(ctx, c, id)
+	if err != nil {
+		return err
+	}
+	ds, err := c.Devices(ctx)
+	if err != nil {
+		return err
+	}
+	me := deviceID()
+	var ids []string
+	for _, d := range ds {
+		if d.DeviceID != me {
+			ids = append(ids, d.DeviceID)
 		}
-		me := deviceID()
-		var ids []string
+	}
+	if w := meta.WithoutFeature(ids, accounts.Feature); len(w) > 0 {
+		var names []string
 		for _, d := range ds {
-			if d.DeviceID != me {
-				ids = append(ids, d.DeviceID)
-			}
-		}
-		if w := meta.WithoutFeature(ids, accounts.Feature); len(w) > 0 {
-			var names []string
-			for _, d := range ds {
-				for _, x := range w {
-					if d.DeviceID == x {
-						names = append(names, cmpOr(d.Name, x[:7]))
-					}
+			for _, x := range w {
+				if d.DeviceID == x {
+					names = append(names, cmpOr(d.Name, x[:7]))
 				}
 			}
-			return fmt.Errorf("update Syncer on %s first and let it connect once (a device without Syncer, like a NAS, has to be removed under Devices first)", strings.Join(names, ", "))
 		}
-		root, rel, err := splittable(f.Path)
-		if err != nil {
-			return err
+		return fmt.Errorf("update Syncer on %s first and let it connect once (a device without Syncer, like a NAS, has to be removed under Devices first)", strings.Join(names, ", "))
+	}
+	root, rel, err := splittable(f.Path)
+	if err != nil {
+		return err
+	}
+	r := accounts.Record{Kind: accounts.KindSplit, Game: f.ID, Label: cmpOr(f.Label, f.ID), Root: root, Rel: rel,
+		Gen: st.NextGen(f.ID), Created: time.Now(), By: me, Origin: me, Assign: map[string]string{}}
+	for _, acc := range live {
+		r.Accounts = append(r.Accounts, acc.ID)
+		if !validFolderID(accounts.FolderID(f.ID, acc.ID)) {
+			return errors.New("this game's folder id is too long to split")
 		}
-		r := accounts.Record{Kind: accounts.KindSplit, Game: f.ID, Label: cmpOr(f.Label, f.ID), Root: root, Rel: rel,
-			Gen: st.NextGen(f.ID), Created: time.Now(), By: me, Origin: me, Assign: map[string]string{}}
-		for _, acc := range live {
-			r.Accounts = append(r.Accounts, acc.ID)
-			if !validFolderID(accounts.FolderID(f.ID, acc.ID)) {
-				return errors.New("this game's folder id is too long to split")
-			}
+		if emptyOthers && acc.ID != owner {
+			r.Fresh = append(r.Fresh, acc.ID)
 		}
-		files, _, _, _ := listSaves(f.Path)
-		r.Files = len(files)
-		for _, sf := range files {
-			if _, _, ok := conflict.Parse(filepath.Base(sf.Rel)); ok {
-				r.Files-- // conflict copies aren't carried over
-			}
+	}
+	if emptyOthers {
+		// Only then does it matter whose they are: with copies, every
+		// account starts with the same saves.
+		r.Owner = owner
+	}
+	files, _, _, _ := listSaves(f.Path)
+	r.Files = len(files)
+	for _, sf := range files {
+		if _, _, ok := conflict.Parse(filepath.Base(sf.Rel)); ok {
+			r.Files-- // conflict copies aren't carried over
 		}
-		copies := map[string]bool{}
-		for _, cf := range conflict.Find(f.Path) {
-			copies[filepath.ToSlash(cf.Copy)] = true
+	}
+	copies := map[string]bool{}
+	for _, cf := range conflict.Find(f.Path) {
+		copies[filepath.ToSlash(cf.Copy)] = true
+	}
+	for copyRel, acc := range assign {
+		copyRel = filepath.ToSlash(copyRel)
+		if !copies[copyRel] {
+			return fmt.Errorf("%s is no longer there; reopen the list", copyRel)
 		}
-		for copyRel, acc := range assign {
-			copyRel = filepath.ToSlash(copyRel)
-			if !copies[copyRel] {
-				return fmt.Errorf("%s is no longer there; reopen the list", copyRel)
-			}
-			if _, ok := st.Get(acc); !ok {
-				return errors.New("unknown account")
-			}
-			r.Assign[copyRel] = acc
+		if _, ok := st.Get(acc); !ok {
+			return errors.New("unknown account")
 		}
-		if err := accounts.Start(ctx, env, r); err != nil {
-			return err
-		}
-		logx.Printf("accounts: split %s between %d accounts", r.Label, len(r.Accounts))
-		return nil
-	})
+		r.Assign[copyRel] = acc
+	}
+	if err := accounts.Start(ctx, env, r); err != nil {
+		return err
+	}
+	logx.Printf("accounts: split %s between %d accounts", r.Label, len(r.Accounts))
+	return nil
 }
 
 // MergeGame makes a split game shared again with winner's saves. Every
@@ -811,14 +876,17 @@ func (a *App) MergeGame(game, winner string) error {
 	if !r.Has(winner) {
 		return errors.New("that account has no saves of this game")
 	}
-	return a.withEnv(func(ctx context.Context, _ *syncthing.Client, env accounts.Env) error {
-		m := r
-		m.Kind, m.Winner, m.Assign, m.Gen, m.Created, m.By = accounts.KindMerge, winner, nil, r.Gen+1, time.Now(), deviceID()
-		if err := accounts.Start(ctx, env, m); err != nil {
-			return err
-		}
-		logx.Printf("accounts: %s is shared again, with %s's saves", r.Label, st.Name(winner))
-		return nil
+	return a.withBusy(busyMerging, "Sharing "+r.Label+" again…", func(say func(string)) error {
+		return a.withEnvSay(say, func(ctx context.Context, _ *syncthing.Client, env accounts.Env) error {
+			m := r
+			m.Kind, m.Winner, m.Assign, m.Gen, m.Created, m.By = accounts.KindMerge, winner, nil, r.Gen+1, time.Now(), deviceID()
+			m.Fresh, m.Owner = nil, ""
+			if err := accounts.Start(ctx, env, m); err != nil {
+				return err
+			}
+			logx.Printf("accounts: %s is shared again, with %s's saves", r.Label, st.Name(winner))
+			return nil
+		})
 	})
 }
 

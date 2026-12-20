@@ -115,13 +115,34 @@ func googleSync(ctx context.Context, maxAge time.Duration) error {
 		recordGoogle(err)
 		return err
 	}
+	backup.WaitYield(ctx) // an account change the user waits for goes first
 	unlock, err := backup.Lock()
 	if err != nil {
 		return err // a backup is running; it syncs when it's done
 	}
-	defer unlock()
+	defer func() { unlock() }()
 	c := gdrive.NewClient(gdriveConfig(), tok, gdrive.SaveToken)
-	rep, err := gdrive.Sync(ctx, c, googleDir())
+	var rep gdrive.Report
+	for {
+		// Uploading can take many minutes: it steps aside for an account
+		// switch (see backup.RequestYield) and carries on afterwards. What
+		// is already up is skipped then.
+		yctx, stop := backup.Yieldable(ctx)
+		rep, err = gdrive.Sync(yctx, c, googleDir())
+		yielded := backup.Yielded(yctx) && ctx.Err() == nil
+		stop()
+		if !yielded {
+			break
+		}
+		unlock()
+		unlock = func() {}
+		logx.Printf("Google Drive: stepped aside; it carries on afterwards")
+		u, lerr := backup.Relock(ctx)
+		if lerr != nil {
+			return lerr
+		}
+		unlock = u
+	}
 	if err == nil && len(rep.Errors) > 0 {
 		err = errors.New(rep.Errors[0])
 	}
