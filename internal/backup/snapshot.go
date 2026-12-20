@@ -20,6 +20,22 @@ import (
 // from the mirror or from the versions taken when they are later replaced.
 // It returns how many files were saved.
 func Snapshot(ctx context.Context, target string, f Folder) (int, error) {
+	n, _, err := snapshot(ctx, target, f, false)
+	return n, err
+}
+
+// SnapshotAll saves every file in f.Path as a restore point of its own,
+// pinned, also those the backup holds unchanged: a point someone asked for
+// by hand, to go back to exactly these saves later. It returns how many
+// files were saved and the point's time (zero when there were none).
+func SnapshotAll(ctx context.Context, target string, f Folder) (int, time.Time, error) {
+	if !paths.ValidID(f.ID) {
+		return 0, time.Time{}, fmt.Errorf("unsupported folder id %q", f.ID)
+	}
+	return snapshot(ctx, target, f, true)
+}
+
+func snapshot(ctx context.Context, target string, f Folder, all bool) (int, time.Time, error) {
 	m := f.Matcher()
 	sc := f.scope()
 	mirror := filepath.Join(target, f.ID)
@@ -48,26 +64,26 @@ func Snapshot(ctx context.Context, target string, f Folder) (int, error) {
 		if err != nil {
 			return nil
 		}
-		if bk, err := os.Stat(filepath.Join(mirror, rel)); err == nil && bk.Size() == info.Size() && sameTime(bk.ModTime(), info.ModTime()) {
+		if bk, err := os.Stat(filepath.Join(mirror, rel)); !all && err == nil && bk.Size() == info.Size() && sameTime(bk.ModTime(), info.ModTime()) {
 			return nil
 		}
 		rels = append(rels, rel)
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil // nothing here yet: nothing to protect
+		return 0, time.Time{}, nil // nothing here yet: nothing to protect
 	}
 	if err != nil {
-		return 0, err
+		return 0, time.Time{}, err
 	}
 	if len(rels) == 0 {
-		return 0, nil
+		return 0, time.Time{}, nil
 	}
 
 	// Don't share a stamp directory with a backup run in progress.
 	unlock, err := waitLock(ctx)
 	if err != nil {
-		return 0, err
+		return 0, time.Time{}, err
 	}
 	defer unlock()
 	dir, t := newAsidePoint(target, f.ID)
@@ -81,15 +97,15 @@ func Snapshot(ctx context.Context, target string, f Folder) (int, error) {
 		}
 		dst := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return 0, err
+			return 0, t, err
 		}
 		if err := copyFile(src, dst); err != nil {
-			return 0, err
+			return 0, t, err
 		}
 		_ = os.Chtimes(dst, fi.ModTime(), fi.ModTime())
 		org.add(org.lookup(rel))
 	}
-	return len(rels), nil
+	return len(rels), t, nil
 }
 
 // Keep puts a file into the folder's history as a new restore point (it can
@@ -189,7 +205,7 @@ func waitLock(ctx context.Context) (func(), error) {
 		select {
 		case <-ctx.Done():
 			return nil, ErrBusy
-		case <-time.After(2 * time.Second):
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }

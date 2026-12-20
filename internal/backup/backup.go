@@ -135,13 +135,17 @@ type indexEntry struct {
 
 func (e indexEntry) same(o indexEntry) bool { return e.Size == o.Size && e.MTime == o.MTime }
 
-// Run backs up all folders into opts.Target.
+// Run backs up all folders into opts.Target. While something the user waits
+// for asks backups to step aside (RequestYield), it waits before it starts,
+// or stops at the next file, lets go of the lock and carries on afterwards
+// with the folders it hadn't finished.
 func Run(ctx context.Context, folders []Folder, opts Options) (*store.BackupRun, error) {
+	WaitYield(ctx)
 	unlock, err := lock()
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	defer func() { unlock() }()
 	if opts.List != nil {
 		folders = opts.List()
 	}
@@ -156,7 +160,12 @@ func Run(ctx context.Context, folders []Folder, opts Options) (*store.BackupRun,
 	for _, f := range folders {
 		ids[f.ID] = true
 	}
-	for i, f := range folders {
+	done := map[string]bool{} // folders finished before stepping aside
+	for i := 0; i < len(folders); i++ {
+		f := folders[i]
+		if done[f.ID] {
+			continue
+		}
 		// A backup still in use here keeps its files.
 		if f.From == f.ID || ids[f.From] || !paths.ValidID(f.From) {
 			f.From = ""
@@ -183,7 +192,39 @@ func Run(ctx context.Context, folders []Folder, opts Options) (*store.BackupRun,
 		// A point of its own: never add to one made in the same second
 		// (a kept conflict copy, say), whose files it would mix with.
 		stamp := freeStamp(opts.Target, f.ID, start).Format(stampFmt)
-		c, v, b, newest, held, files, errs := mirror(ctx, f, opts, stamp, &p)
+		fctx, stopWatch := Yieldable(ctx)
+		c, v, b, newest, held, files, errs := mirror(fctx, f, opts, stamp, &p)
+		yielded := Yielded(fctx) && ctx.Err() == nil
+		stopWatch()
+		if yielded {
+			// Files copied so far stay; the folder is backed up again from
+			// the start (what's there already is skipped).
+			res.Copied += c
+			res.Versions += v
+			res.Bytes += b
+			res.Folders--
+			unlock()
+			unlock = func() {}
+			logx.Printf("backup: stepped aside at %s; it carries on afterwards", f.Label)
+			u, err := Relock(ctx)
+			if err != nil {
+				res.Errors = append(res.Errors, stopReason(ctx))
+				break
+			}
+			unlock = u
+			logx.Printf("backup: carrying on")
+			if opts.List != nil {
+				// Folders may have moved meanwhile (an account switch).
+				folders = opts.List()
+				for _, nf := range folders {
+					ids[nf.ID] = true
+				}
+				p.Folders = len(folders)
+			}
+			i = -1
+			continue
+		}
+		done[f.ID] = true
 		if held > 0 {
 			res.Held = append(res.Held, fmt.Sprintf("%s: %d file(s)", f.Label, held))
 		}
@@ -702,6 +743,10 @@ func copyHistory(ctx context.Context, target, from, to string, mirror bool) erro
 		return err
 	}
 	defer unlock()
+	// Files already copied are skipped next time, so it can step aside
+	// (ErrYielded) for something the user waits for.
+	ctx, stop := Yieldable(ctx)
+	defer stop()
 	trees := [][2]string{{filepath.Join(VersionsDir, from), filepath.Join(VersionsDir, to)}}
 	if mirror {
 		trees = append([][2]string{{from, to}}, trees...)
@@ -758,6 +803,9 @@ func copyHistory(ctx context.Context, target, from, to string, mirror bool) erro
 			return os.Rename(tmp, out)
 		})
 		if err != nil {
+			if Yielded(ctx) {
+				return ErrYielded
+			}
 			return err
 		}
 	}

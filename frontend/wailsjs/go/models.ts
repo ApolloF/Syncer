@@ -887,6 +887,43 @@ export namespace app {
 	        this.error = source["error"];
 	    }
 	}
+	export class Busy {
+	    op: string;
+	    detail: string;
+	    // Go type: time
+	    since: any;
+	    pid: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Busy(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.op = source["op"];
+	        this.detail = source["detail"];
+	        this.since = this.convertValues(source["since"], null);
+	        this.pid = source["pid"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Overview {
 	    syncthing: SyncthingInfo;
 	    devices: number;
@@ -914,6 +951,7 @@ export namespace app {
 	    update?: UpdateInfo;
 	    versionGaps: VersionGap[];
 	    waiting: store.WaitingFolder[];
+	    busy?: Busy;
 	
 	    static createFrom(source: any = {}) {
 	        return new Overview(source);
@@ -946,6 +984,7 @@ export namespace app {
 	        this.update = this.convertValues(source["update"], UpdateInfo);
 	        this.versionGaps = this.convertValues(source["versionGaps"], VersionGap);
 	        this.waiting = this.convertValues(source["waiting"], store.WaitingFolder);
+	        this.busy = this.convertValues(source["busy"], Busy);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

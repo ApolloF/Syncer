@@ -44,8 +44,18 @@ func (f *fakeBackend) syncNow(_ context.Context, ids []string) []apiSyncResult {
 	}
 	return out
 }
-func (f *fakeBackend) backupNow(context.Context, bool) (apiBackupResult, error) {
+func (f *fakeBackend) backupNow(_ context.Context, ids []string, wait bool) (apiBackupResult, error) {
+	f.record("backupNow", ids, wait)
+	for _, id := range ids {
+		if err := known(id); err != nil {
+			return apiBackupResult{}, err
+		}
+	}
 	return apiBackupResult{Started: true, Finished: true, OK: true}, nil
+}
+func (f *fakeBackend) snapshot(_ context.Context, id string) (apiSnapshot, error) {
+	f.record("snapshot", id)
+	return apiSnapshot{ID: id, Files: 3, At: 1700000000}, known(id)
 }
 func (f *fakeBackend) conflicts(id string) ([]conflict.Conflict, error) {
 	if id != "a" {
@@ -57,13 +67,30 @@ func (f *fakeBackend) resolveConflict(string, string, bool) error    { return ni
 func (f *fakeBackend) getNewer(context.Context, string) (int, error) { return 2, nil }
 func (f *fakeBackend) open() error                                   { f.opened++; return nil }
 func (f *fakeBackend) accounts() apiAccounts {
-	return apiAccounts{Enabled: true, Active: "aaaaaa", Accounts: []apiAccount{{ID: "aaaaaa", Name: "A", Active: true}}}
+	return apiAccounts{Enabled: true, Active: "aaaaaa", Accounts: []apiAccount{
+		{ID: "aaaaaa", Name: "Flo", Active: true}, {ID: "bbbbbb", Name: "Sara"}, {ID: "cccccc", Name: "Kid"}, {ID: "dddddd", Name: "kid"}}}
 }
 func (f *fakeBackend) switchAccount(_ context.Context, id string) error {
-	if id != "aaaaaa" {
+	f.record("switchAccount", id)
+	if id != "aaaaaa" && id != "bbbbbb" {
 		return fmt.Errorf("unknown account")
 	}
 	return nil
+}
+func (f *fakeBackend) splitGame(_ context.Context, id, owner string, emptyOthers bool) error {
+	f.record("splitGame", id, owner, emptyOthers)
+	return known(id)
+}
+func (f *fakeBackend) mergeGame(_ context.Context, game, keep string) error {
+	f.record("mergeGame", game, keep)
+	return known(game)
+}
+func (f *fakeBackend) waiting(context.Context) ([]apiWaiting, error) {
+	return []apiWaiting{{ID: "bg3", Label: "Baldur's Gate 3", From: "Desktop", Path: `C:\Users\x\AppData\Local\Larian Studios`, Reason: "ask", NeedsOK: true}}, nil
+}
+func (f *fakeBackend) acceptWaiting(_ context.Context, id, path, mode string) (apiAccepted, error) {
+	f.record("acceptWaiting", id, "|", path, "|", mode)
+	return apiAccepted{Folder: apiFolder{ID: id, Path: path, Sync: true}}, known(id)
 }
 
 func (f *fakeBackend) launcherData(_ context.Context, launcher, path string) (apiLauncherData, error) {
@@ -326,7 +353,7 @@ func TestAPIAccounts(t *testing.T) {
 	name, _ := startTest(t, &fakeBackend{})
 	c := dial(t, name)
 	r := c.call("accounts", nil)["result"].(map[string]any)
-	if r["active"] != "aaaaaa" || len(r["accounts"].([]any)) != 1 {
+	if r["active"] != "aaaaaa" || len(r["accounts"].([]any)) != 4 {
 		t.Errorf("accounts = %v", r)
 	}
 	if e := c.call("switchAccount", map[string]any{})["error"].(map[string]any); e["code"].(float64) != rpcInvalidParams {
@@ -436,7 +463,7 @@ func TestAPIConfiguration(t *testing.T) {
 // Nothing in the API deletes saves or backups: removing a folder keeps its
 // backup, and the UI's delete actions have no method.
 func TestAPICantDelete(t *testing.T) {
-	for _, file := range []string{"api.go", "apicli.go"} {
+	for _, file := range []string{"api.go", "apicli.go", "apiops.go"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -467,5 +494,108 @@ func TestFolderFromView(t *testing.T) {
 	b, _ := json.Marshal(folderFromView(FolderView{ID: "plain", Path: t.TempDir()}))
 	if !strings.Contains(string(b), `"skipped":[]`) || !strings.Contains(string(b), `"runtimeData":false`) {
 		t.Errorf("plain folder = %s", b)
+	}
+}
+
+// Accounts are named by their id or, ignoring case, their name.
+func TestResolveAccount(t *testing.T) {
+	accs := (&fakeBackend{}).accounts()
+	for key, want := range map[string]string{"aaaaaa": "aaaaaa", "sara": "bbbbbb", " SARA ": "bbbbbb", "Flo": "aaaaaa", "cccccc": "cccccc"} {
+		if got, err := resolveAccount(accs, key); err != nil || got != want {
+			t.Errorf("%q = %q, %v; want %q", key, got, err, want)
+		}
+	}
+	for key, msg := range map[string]string{"Bob": "no account is called", "kid": "more than one account"} {
+		if _, err := resolveAccount(accs, key); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%q: %v", key, err)
+		}
+	}
+	accs.Enabled = false
+	if _, err := resolveAccount(accs, "Flo"); err == nil {
+		t.Error("accounts off: no error")
+	}
+}
+
+func TestAPIAccountOps(t *testing.T) {
+	b := &fakeBackend{}
+	name, _ := startTest(t, b)
+	c := dial(t, name)
+	for _, tc := range []struct {
+		method string
+		params any
+		call   string
+	}{
+		{"switchAccount", map[string]any{"id": "Sara"}, "switchAccount bbbbbb"},
+		{"switchAccount", map[string]any{"id": "bbbbbb"}, "switchAccount bbbbbb"},
+		{"splitGame", map[string]any{"id": "bg3", "owner": "flo"}, "splitGame bg3 aaaaaa false"},
+		{"splitGame", map[string]any{"id": "bg3", "owner": "Sara", "others": "empty"}, "splitGame bg3 bbbbbb true"},
+		{"splitGame", map[string]any{"id": "bg3", "owner": "Sara", "others": "copy"}, "splitGame bg3 bbbbbb false"},
+		{"mergeGame", map[string]any{"game": "bg3", "keep": "Sara"}, "mergeGame bg3 bbbbbb"},
+		{"mergeGame", map[string]any{"game": "bg3.u-aaaaaa", "keep": "Flo"}, "mergeGame bg3 aaaaaa"},
+		{"acceptWaiting", map[string]any{"id": "bg3", "path": `C:\Saves\BG3\`, "mode": "replace"}, `acceptWaiting bg3 | C:\Saves\BG3 | replace`},
+		{"acceptWaiting", map[string]any{"id": "bg3"}, `acceptWaiting bg3 |  |`},
+		{"backupNow", map[string]any{"ids": []string{"a", "b"}, "wait": true}, "backupNow [a b] true"},
+		{"backupNow", nil, "backupNow [] false"},
+		{"snapshot", map[string]any{"id": "hades"}, "snapshot hades"},
+	} {
+		r := c.call(tc.method, tc.params)
+		if r["error"] != nil || r["result"] == nil {
+			t.Errorf("%s %v = %v", tc.method, tc.params, r)
+		}
+		if got := b.lastCall(); got != tc.call {
+			t.Errorf("%s %v asked the backend %q, want %q", tc.method, tc.params, got, tc.call)
+		}
+	}
+	if r := c.call("waiting", nil)["result"].([]any); len(r) != 1 || r[0].(map[string]any)["needsOK"] != true {
+		t.Errorf("waiting = %v", r)
+	}
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{"splitGame", map[string]any{"id": "bg3"}},
+		{"splitGame", map[string]any{"owner": "Flo"}},
+		{"splitGame", map[string]any{"id": "bg3", "owner": "Flo", "others": "none"}},
+		{"mergeGame", map[string]any{"game": "bg3"}},
+		{"acceptWaiting", map[string]any{"path": `C:\x`}},
+		{"acceptWaiting", map[string]any{"id": "bg3", "path": `relative`}},
+		{"acceptWaiting", map[string]any{"id": "bg3", "mode": "overwrite"}},
+		{"backupNow", map[string]any{"ids": []string{""}}},
+		{"snapshot", map[string]any{}},
+	} {
+		e, _ := c.call(tc.method, tc.params)["error"].(map[string]any)
+		if e == nil || e["code"].(float64) != rpcInvalidParams {
+			t.Errorf("%s %v = %v, want bad params", tc.method, tc.params, e)
+		}
+	}
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{"switchAccount", map[string]any{"id": "Bob"}},
+		{"switchAccount", map[string]any{"id": "kid"}},
+		{"splitGame", map[string]any{"id": "zzz", "owner": "Flo"}},
+		{"backupNow", map[string]any{"ids": []string{"zzz"}}},
+		{"snapshot", map[string]any{"id": "zzz"}},
+	} {
+		e, _ := c.call(tc.method, tc.params)["error"].(map[string]any)
+		if e == nil || e["code"].(float64) != rpcFailed || e["message"] == "" {
+			t.Errorf("%s %v = %v, want a failure", tc.method, tc.params, e)
+		}
+	}
+}
+
+func TestAPIAllConflicts(t *testing.T) {
+	b := &fakeBackend{fs: []apiFolder{{ID: "a", Label: "A", Conflicts: 1}, {ID: "b", Label: "B"}}}
+	name, _ := startTest(t, b)
+	c := dial(t, name)
+	r := c.call("allConflicts", nil)["result"].([]any)
+	if len(r) != 1 || r[0].(map[string]any)["id"] != "a" || len(r[0].(map[string]any)["conflicts"].([]any)) != 1 {
+		t.Errorf("allConflicts = %v", r)
+	}
+	// syncer-cli conflicts without an id lists every folder's.
+	out := c.call("cli", map[string]any{"args": []string{"conflicts"}})["result"].(map[string]any)["output"].([]any)
+	if len(out) != 1 {
+		t.Errorf("conflicts = %v", out)
 	}
 }

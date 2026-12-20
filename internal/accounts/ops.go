@@ -60,6 +60,16 @@ type Env struct {
 	// NoSplit refuses to split a folder that must stay whole (a launcher's
 	// own data), even when another PC split it (nil: no check).
 	NoSplit func(game string) error
+	// Progress is told what the operation is doing, in plain words, for
+	// someone waiting for it (nil: nobody is).
+	Progress func(msg string)
+}
+
+// say reports what the operation is doing (see Env.Progress).
+func (env Env) say(format string, a ...any) {
+	if env.Progress != nil {
+		env.Progress(fmt.Sprintf(format, a...))
+	}
 }
 
 func (env Env) hold(ctx context.Context) (func(), error) {
@@ -93,12 +103,13 @@ type Journal struct {
 // Move swaps the folder at a game's save path for another account's.
 type Move struct {
 	Game  string `json:"game"`
-	Live  string `json:"live"`  // the game's save folder
-	Hold  string `json:"hold"`  // where the outgoing saves wait during the swap
-	InID  string `json:"inID"`  // folder id coming to Live
-	In    string `json:"in"`    // … and where it is now
-	OutID string `json:"outID"` // folder id leaving Live
-	Out   string `json:"out"`   // … and where it goes
+	Label string `json:"label,omitempty"` // the game's name, for progress
+	Live  string `json:"live"`            // the game's save folder
+	Hold  string `json:"hold"`            // where the outgoing saves wait during the swap
+	InID  string `json:"inID"`            // folder id coming to Live
+	In    string `json:"in"`              // … and where it is now
+	OutID string `json:"outID"`           // folder id leaving Live
+	Out   string `json:"out"`             // … and where it goes
 	Step  int    `json:"step"`
 }
 
@@ -253,7 +264,7 @@ func converge(ctx context.Context, env Env) (bool, error) {
 	if active == "" {
 		return false, nil
 	}
-	moves, _, err := planMoves(ctx, env, active) // games whose saves haven't arrived wait
+	moves, _, _, err := planMoves(ctx, env, active) // games whose saves haven't arrived wait
 	if err != nil || len(moves) == 0 {
 		return false, nil
 	}
@@ -447,6 +458,18 @@ func PlaceLive(r Record, active string) string {
 	return r.Accounts[0]
 }
 
+// placeFor is PlaceLive for a split carried out on this PC. A split that
+// names whose saves the game's folder holds (Owner) gives them to that
+// account where the saves are the ones the decision was made on: on the PC
+// that made it, or one that caught up with it first (synced). The active
+// account's own folder is put in place afterwards (see converge).
+func placeFor(r Record, active string, synced bool) string {
+	if r.Owner != "" && r.Has(r.Owner) && synced {
+		return r.Owner
+	}
+	return PlaceLive(r, active)
+}
+
 // runSplit gives every account of the record its own folder (see Record).
 func runSplit(ctx context.Context, env Env, j *Journal) error {
 	r := j.Record
@@ -480,7 +503,8 @@ func runSplit(ctx context.Context, env Env, j *Journal) error {
 		if linked || isLink(live) {
 			return ErrSplitLink
 		}
-		j.Live, j.Place = live, PlaceLive(r, Load().ActiveID())
+		synced := r.Seeder() == env.Me || time.Since(r.Created) < catchUp // see the wait below
+		j.Live, j.Place = live, placeFor(r, Load().ActiveID(), synced)
 		j.Built = map[string]bool{}
 		if !has {
 			j.Step = splitFolders // already split here; only accounts were added
@@ -529,6 +553,7 @@ func runSplit(ctx context.Context, env Env, j *Journal) error {
 		}
 	}
 	if j.Step == splitSnapshot {
+		env.say("Saving a restore point of %s…", r.Label)
 		if err := env.Snapshot(ctx, r.Game, r.Label, j.Live); err != nil {
 			return undo(fmt.Errorf("could not save a restore point first: %w", err))
 		}
@@ -555,6 +580,7 @@ func runSplit(ctx context.Context, env Env, j *Journal) error {
 			if a == j.Place || j.Built[a] {
 				continue
 			}
+			env.say("Copying %s for %s…", r.Label, Load().Name(a))
 			if err := buildVault(j.Live, a, r, r.Seeder() == env.Me); err != nil {
 				return undo(err)
 			}
@@ -580,6 +606,7 @@ func runSplit(ctx context.Context, env Env, j *Journal) error {
 	release()
 	release = func() {}
 	if j.Step == splitFolders {
+		env.say("Setting up %s's folders…", r.Label)
 		if err := splitFolderConfig(ctx, env, j); err != nil {
 			return j.failAt(err)
 		}
@@ -739,28 +766,45 @@ func sortedKeys(m map[string]string) []string {
 
 // ---- switch --------------------------------------------------------------------
 
+// switchWait is how long a switch waits for saves Syncthing is still
+// bringing in before it gives up on them (a var for tests).
+var switchWait = 90 * time.Second
+
 // planSwitch lists the swaps that put to's saves at every split game's save
-// path on this PC.
+// path on this PC. Saves Syncthing is still bringing in are waited for a
+// little (switchWait); saves that aren't coming are an error right away.
 func planSwitch(ctx context.Context, env Env, to string) ([]Move, error) {
-	moves, missing, err := planMoves(ctx, env, to)
-	if err != nil {
-		return nil, err
+	deadline := time.Now().Add(switchWait)
+	for {
+		moves, missing, arriving, err := planMoves(ctx, env, to)
+		if err != nil {
+			return nil, err
+		}
+		if len(missing) == 0 {
+			return moves, nil
+		}
+		if len(arriving) == 0 || time.Now().After(deadline) {
+			return nil, fmt.Errorf("these saves haven't reached this PC yet: %s", strings.Join(missing, ", "))
+		}
+		env.say("Waiting for Syncthing on %s…", strings.Join(arriving, ", "))
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("these saves haven't reached this PC yet: %s", strings.Join(missing, ", "))
-	}
-	return moves, nil
 }
 
-// planMoves is planSwitch that also returns the games it can't switch yet.
-func planMoves(ctx context.Context, env Env, to string) ([]Move, []string, error) {
+// planMoves lists the swaps that put to's saves in place, the games it
+// can't switch yet, and of those the ones Syncthing is bringing in right now.
+// A folder Syncthing is only scanning (after the last switch moved it, say)
+// with nothing to fetch is ready: its files are all here.
+func planMoves(ctx context.Context, env Env, to string) (moves []Move, missing, arriving []string, err error) {
 	fs, err := folders(ctx, env.ST)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	s := Load()
-	var moves []Move
-	var missing []string
 	for _, r := range s.Splits() {
 		live, ok := r.LivePath()
 		if !ok {
@@ -792,13 +836,26 @@ func planMoves(ctx context.Context, env Env, to string) ([]Move, []string, error
 		if st, err := env.ST.FolderStatus(ctx, in.ID); err != nil || st.NeedFiles > 0 ||
 			(r.Files > 0 && !r.IsFresh(to) && st.GlobalFiles == 0) {
 			missing = append(missing, r.Label)
+			if err == nil && (st.NeedFiles > 0 || busyState(st.State)) {
+				arriving = append(arriving, r.Label)
+			}
 			continue
 		}
 		_, outAcct, _ := ParseFolderID(out.ID)
-		moves = append(moves, Move{Game: r.Game, Live: live, Hold: live + ".syncer-switch",
+		moves = append(moves, Move{Game: r.Game, Label: r.Label, Live: live, Hold: live + ".syncer-switch",
 			InID: in.ID, In: in.Path, OutID: out.ID, Out: VaultDir(live, outAcct, r.Game)})
 	}
-	return moves, missing, nil
+	return moves, missing, arriving, nil
+}
+
+// busyState reports whether Syncthing is working on a folder: its files may
+// still change or arrive.
+func busyState(state string) bool {
+	switch state {
+	case "syncing", "sync-preparing", "sync-waiting", "scanning", "scan-waiting":
+		return true
+	}
+	return false
 }
 
 // Switch makes account the active one on this PC and puts its saves of every
@@ -814,6 +871,7 @@ func Switch(ctx context.Context, env Env, to string) error {
 	if _, ok := Load().Get(to); !ok {
 		return errors.New("unknown account")
 	}
+	env.say("Getting %s's saves ready…", Load().Name(to))
 	// A split game without a folder for this account gets an empty one first.
 	if env.Me != "" {
 		st, err := Update(func(s *State) error {
@@ -880,6 +938,9 @@ func runSwitch(ctx context.Context, env Env, j *Journal) error {
 		defer release()
 	}
 	for i := range j.Moves {
+		if j.Moves[i].Step < swapDone {
+			env.say("Moving %s…", ValidLabel(j.Moves[i].Label, j.Moves[i].Game))
+		}
 		if err := swap(ctx, env, j, &j.Moves[i]); err != nil {
 			return err
 		}
@@ -1127,6 +1188,7 @@ func runMerge(ctx context.Context, env Env, j *Journal) error {
 		}
 	}
 	if j.Step == mergeSnapshot {
+		env.say("Saving restore points of %s…", r.Label)
 		for _, id := range ids {
 			if err := env.Snapshot(ctx, id, r.Label, fs[id].Path); err != nil {
 				_ = j.resume(ctx, env.ST, ids...)
@@ -1156,6 +1218,7 @@ func runMerge(ctx context.Context, env Env, j *Journal) error {
 			}
 		}
 		for i := range j.Moves {
+			env.say("Moving %s…", r.Label)
 			if err := swap(ctx, env, j, &j.Moves[i]); err != nil {
 				release()
 				return err // swap recorded where it stopped (and why)
@@ -1168,6 +1231,7 @@ func runMerge(ctx context.Context, env Env, j *Journal) error {
 		}
 	}
 	if j.Step == mergeFolders {
+		env.say("Sharing %s again…", r.Label)
 		fs, err := folders(ctx, env.ST)
 		if err != nil {
 			return err

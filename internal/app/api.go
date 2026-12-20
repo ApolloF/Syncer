@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/ApolloF/syncer/internal/accounts"
+	"github.com/ApolloF/syncer/internal/backup"
 	"github.com/ApolloF/syncer/internal/conflict"
 	"github.com/ApolloF/syncer/internal/discover"
 	"github.com/ApolloF/syncer/internal/features"
@@ -83,6 +84,18 @@ type apiStatus struct {
 	LastBackup time.Time `json:"lastBackup,omitzero"` // last backup without errors
 	Games      int       `json:"games"`
 	Conflicts  int       `json:"conflicts"`
+	// CurrentOp is what Syncer is busy with ("" when nothing): switching,
+	// splitting, merging, snapshot, accepting, backingUp. BusyReason says
+	// what it is at, in plain words.
+	CurrentOp  string `json:"currentOp"`
+	BusyReason string `json:"busyReason"`
+	// ActiveAccount is the id of the account playing on this PC ("" with
+	// accounts off), ActiveName its name.
+	ActiveAccount string `json:"activeAccount"`
+	ActiveName    string `json:"activeName,omitempty"`
+	// WaitingCount: folders your other PCs share that wait for your OK
+	// here (waiting lists them, with the rest they offer).
+	WaitingCount int `json:"waitingCount"`
 }
 
 // apiFolder is one save folder Syncer looks after.
@@ -159,6 +172,48 @@ type apiSyncResult struct {
 	NeedBytes int64  `json:"needBytes"`
 }
 
+// apiWaiting is a folder another PC shares that this PC doesn't sync yet.
+type apiWaiting struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	From  string `json:"from"` // the PC that shares it
+	// Path is where its saves go on this PC ("" when Syncer can't tell:
+	// Custom, give the path when accepting).
+	Path   string `json:"path"`
+	Custom bool   `json:"custom"`
+	// Reason is why it isn't synced yet: "ask" (waits for your OK), "choose"
+	// (pick where), "pending" (it is added on its own shortly), or why
+	// Syncer leaves it alone (e.g. "notInstalled").
+	Reason string `json:"reason"`
+	// NeedsOK: it waits for you (counted in status.waitingCount).
+	NeedsOK bool   `json:"needsOK"`
+	Kind    string `json:"kind,omitempty"` // mod folders and launcher data ("launcher")
+	SizeGB  int    `json:"sizeGB,omitempty"`
+}
+
+// apiAccepted is what acceptWaiting did.
+type apiAccepted struct {
+	Folder apiFolder `json:"folder"`
+	// SetAside is where the files that were in the folder went (replace),
+	// RestorePoint the restore point they were saved as (unix seconds).
+	SetAside     string `json:"setAside,omitempty"`
+	RestorePoint int64  `json:"restorePoint,omitempty"`
+}
+
+// apiSnapshot is a restore point taken on request.
+type apiSnapshot struct {
+	ID    string `json:"id"`
+	Files int    `json:"files"`
+	At    int64  `json:"at,omitempty"` // the point's "at" for restore (0: nothing to save)
+}
+
+// apiFolderConflicts is one folder's unresolved conflicts.
+type apiFolderConflicts struct {
+	ID        string              `json:"id"`
+	Label     string              `json:"label"`
+	Conflicts []conflict.Conflict `json:"conflicts"`
+}
+
 type apiBackupResult struct {
 	Started  bool      `json:"started"`
 	Finished bool      `json:"finished"`
@@ -181,13 +236,25 @@ type apiBackend interface {
 	status(ctx context.Context) apiStatus
 	folders(ctx context.Context) ([]apiFolder, error)
 	syncNow(ctx context.Context, ids []string) []apiSyncResult
-	backupNow(ctx context.Context, wait bool) (apiBackupResult, error)
+	backupNow(ctx context.Context, ids []string, wait bool) (apiBackupResult, error)
+	snapshot(ctx context.Context, id string) (apiSnapshot, error)
 	conflicts(id string) ([]conflict.Conflict, error)
 	resolveConflict(id, copyRel string, useCopy bool) error
 	getNewer(ctx context.Context, id string) (int, error)
 	open() error
 	accounts() apiAccounts
 	switchAccount(ctx context.Context, id string) error
+	// splitGame gives every account its own saves of folder id, whose saves
+	// are owner's; emptyOthers leaves the other accounts without saves
+	// instead of giving them a copy.
+	splitGame(ctx context.Context, id, owner string, emptyOthers bool) error
+	mergeGame(ctx context.Context, game, keep string) error
+	// waiting lists the folders other PCs share that this one doesn't sync.
+	waiting(ctx context.Context) ([]apiWaiting, error)
+	// acceptWaiting syncs a waiting folder at path ("" for where Syncer
+	// would put it); mode says what happens to files already there:
+	// "replace", "merge" or "" (refused when there are any).
+	acceptWaiting(ctx context.Context, id, path, mode string) (apiAccepted, error)
 	launcherData(ctx context.Context, launcher, path string) (apiLauncherData, error)
 
 	// Configuration (docs/api.md): what the Games page and a folder's
@@ -418,19 +485,56 @@ func (s *apiServer) call(ctx context.Context, ac *apiConn, method string, raw js
 
 	case "backupNow":
 		p, perr := rpcParams[struct {
-			Wait      bool `json:"wait"`
-			TimeoutMs int  `json:"timeoutMs"`
+			IDs       []string `json:"ids"`
+			Wait      bool     `json:"wait"`
+			TimeoutMs int      `json:"timeoutMs"`
 		}](raw)
 		if perr != nil {
 			return nil, perr
 		}
+		if len(p.IDs) > 100 || slices.Contains(p.IDs, "") {
+			return nil, &rpcError{rpcInvalidParams, "give up to 100 folder ids"}
+		}
 		cctx, cancel := context.WithTimeout(ctx, timeoutOf(p.TimeoutMs, 2*time.Minute, 30*time.Minute))
 		defer cancel()
-		r, err := s.b.backupNow(cctx, p.Wait)
+		r, err := s.b.backupNow(cctx, p.IDs, p.Wait)
 		if err != nil {
 			return nil, failed(err)
 		}
 		return r, nil
+
+	case "snapshot":
+		p, perr := rpcParams[apiID](raw)
+		if perr == nil {
+			perr = p.check()
+		}
+		if perr != nil {
+			return nil, perr
+		}
+		logx.Printf("api: snapshot %s", p.ID)
+		r, err := s.b.snapshot(ctx, p.ID)
+		if err != nil {
+			return nil, failed(err)
+		}
+		return r, nil
+
+	case "allConflicts":
+		fs, err := s.b.folders(ctx)
+		if err != nil {
+			return nil, failed(err)
+		}
+		out := []apiFolderConflicts{}
+		for _, f := range fs {
+			if f.Conflicts == 0 {
+				continue
+			}
+			cs, err := s.b.conflicts(f.ID)
+			if err != nil || len(cs) == 0 {
+				continue
+			}
+			out = append(out, apiFolderConflicts{ID: f.ID, Label: f.Label, Conflicts: cs})
+		}
+		return out, nil
 
 	case "conflicts":
 		p, perr := rpcParams[struct {
@@ -532,10 +636,104 @@ func (s *apiServer) call(ctx context.Context, ac *apiConn, method string, raw js
 		if p.ID == "" {
 			return nil, &rpcError{rpcInvalidParams, "give the account id"}
 		}
-		if err := s.b.switchAccount(ctx, p.ID); err != nil {
+		id, err := resolveAccount(s.b.accounts(), p.ID)
+		if err != nil {
+			return nil, failed(err)
+		}
+		if err := s.b.switchAccount(ctx, id); err != nil {
 			return nil, failed(err)
 		}
 		return true, nil
+
+	case "splitGame":
+		p, perr := rpcParams[struct {
+			ID     string `json:"id"`
+			Owner  string `json:"owner"`
+			Others string `json:"others"` // "copy" (default) or "empty"
+		}](raw)
+		if perr != nil {
+			return nil, perr
+		}
+		if p.ID == "" || p.Owner == "" {
+			return nil, &rpcError{rpcInvalidParams, "give the folder id and whose saves it holds (owner)"}
+		}
+		if p.Others != "" && p.Others != "copy" && p.Others != "empty" {
+			return nil, &rpcError{rpcInvalidParams, `others is "copy" or "empty"`}
+		}
+		owner, err := resolveAccount(s.b.accounts(), p.Owner)
+		if err != nil {
+			return nil, failed(err)
+		}
+		logx.Printf("api: splitGame %s (owner %s, others: %s)", p.ID, owner, cmpOr(p.Others, "copy"))
+		if err := s.b.splitGame(ctx, p.ID, owner, p.Others == "empty"); err != nil {
+			return nil, failed(err)
+		}
+		return true, nil
+
+	case "mergeGame":
+		p, perr := rpcParams[struct {
+			Game string `json:"game"`
+			Keep string `json:"keep"`
+		}](raw)
+		if perr != nil {
+			return nil, perr
+		}
+		if p.Game == "" || p.Keep == "" {
+			return nil, &rpcError{rpcInvalidParams, "give the game and whose saves to keep (keep)"}
+		}
+		keep, err := resolveAccount(s.b.accounts(), p.Keep)
+		if err != nil {
+			return nil, failed(err)
+		}
+		game := p.Game
+		if g, _, ok := accounts.ParseFolderID(game); ok {
+			game = g // an account's folder id names its game too
+		}
+		logx.Printf("api: mergeGame %s (keep %s)", game, keep)
+		if err := s.b.mergeGame(ctx, game, keep); err != nil {
+			return nil, failed(err)
+		}
+		return true, nil
+
+	case "waiting":
+		ws, err := s.b.waiting(ctx)
+		if err != nil {
+			return nil, failed(err)
+		}
+		if ws == nil {
+			ws = []apiWaiting{}
+		}
+		return ws, nil
+
+	case "acceptWaiting":
+		p, perr := rpcParams[struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+			Mode string `json:"mode"` // "replace", "merge" or ""
+		}](raw)
+		if perr != nil {
+			return nil, perr
+		}
+		switch {
+		case p.ID == "":
+			perr = &rpcError{rpcInvalidParams, "give the waiting folder's id"}
+		case p.Path != "" && !filepath.IsAbs(p.Path):
+			perr = &rpcError{rpcInvalidParams, "give the folder's full path"}
+		case p.Mode != "" && p.Mode != "replace" && p.Mode != "merge":
+			perr = &rpcError{rpcInvalidParams, `mode is "replace" or "merge"`}
+		}
+		if perr != nil {
+			return nil, perr
+		}
+		if p.Path != "" {
+			p.Path = filepath.Clean(p.Path)
+		}
+		logx.Printf("api: acceptWaiting %s at %q (mode %q)", p.ID, p.Path, p.Mode)
+		r, err := s.b.acceptWaiting(ctx, p.ID, p.Path, p.Mode)
+		if err != nil {
+			return nil, failed(err)
+		}
+		return r, nil
 
 	case "launcherData":
 		p, perr := rpcParams[struct {
@@ -565,6 +763,31 @@ func (s *apiServer) call(ctx context.Context, ac *apiConn, method string, raw js
 		return res, rerr
 	}
 	return nil, &rpcError{rpcMethodNotFound, "unknown method " + method}
+}
+
+// resolveAccount finds an account by its id or, ignoring case, its name.
+func resolveAccount(accs apiAccounts, key string) (string, error) {
+	if !accs.Enabled {
+		return "", errors.New("accounts are off in Syncer's settings")
+	}
+	for _, a := range accs.Accounts {
+		if a.ID == key {
+			return a.ID, nil
+		}
+	}
+	var found []string
+	for _, a := range accs.Accounts {
+		if strings.EqualFold(strings.TrimSpace(a.Name), strings.TrimSpace(key)) {
+			found = append(found, a.ID)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return "", fmt.Errorf("no account is called %q (syncer-cli accounts lists them)", key)
+	}
+	return "", fmt.Errorf("more than one account is called %q; give its id", key)
 }
 
 // apiID is the params of the methods that take one folder id.
@@ -872,6 +1095,14 @@ func (b appBackend) status(ctx context.Context) apiStatus {
 			out.Conflicts += f.Conflicts
 		}
 	}
+	out.CurrentOp, out.BusyReason = b.a.busyOp()
+	out.BackingUp = out.BackingUp || out.CurrentOp == busyBackingUp
+	if s.Accounts {
+		as := accounts.Load()
+		out.ActiveAccount = as.ActiveID()
+		out.ActiveName = as.Name(out.ActiveAccount)
+	}
+	out.WaitingCount = len(st.Waiting)
 	return out
 }
 
@@ -948,15 +1179,30 @@ func (b appBackend) syncNow(ctx context.Context, ids []string) []apiSyncResult {
 	}
 }
 
-// backupNow starts a backup, like "Back up now". With wait it returns when
-// the backup has finished (or the call's time is up).
-func (b appBackend) backupNow(ctx context.Context, wait bool) (apiBackupResult, error) {
-	var err error
-	if b.window {
-		err = b.a.BackupNow() // the window shows its progress
-	} else {
-		err = b.a.backupHeadless()
+// backupNow starts a backup, like "Back up now", of every folder or of the
+// ones in ids. With wait it returns when the backup has finished (or the
+// call's time is up).
+func (b appBackend) backupNow(ctx context.Context, ids []string, wait bool) (apiBackupResult, error) {
+	var only map[string]bool
+	if len(ids) > 0 {
+		fs, err := backupFolders()
+		if err != nil && len(fs) == 0 {
+			return apiBackupResult{}, err
+		}
+		s := store.LoadSettings()
+		only = map[string]bool{}
+		for _, id := range ids {
+			i := slices.IndexFunc(fs, func(f backup.Folder) bool { return f.ID == id })
+			switch {
+			case i < 0:
+				return apiBackupResult{}, fmt.Errorf("unknown folder %q", id)
+			case s.NoBackup[id]:
+				return apiBackupResult{}, fmt.Errorf("%s isn't backed up (folder backup %s on)", cmpOr(fs[i].Label, id), id)
+			}
+			only[id] = true
+		}
 	}
+	done, err := b.a.startBackup(only) // the window, if open, shows its progress
 	if err != nil {
 		return apiBackupResult{}, err
 	}
@@ -964,49 +1210,18 @@ func (b appBackend) backupNow(ctx context.Context, wait bool) (apiBackupResult, 
 	if !wait {
 		return r, nil
 	}
-	started := time.Now()
-	for {
-		b.a.mu.Lock()
-		busy := b.a.backingUp
-		b.a.mu.Unlock()
-		if !busy {
-			break
+	select {
+	case <-ctx.Done():
+		return r, nil
+	case o := <-done:
+		if o.err != nil {
+			return r, o.err
 		}
-		select {
-		case <-ctx.Done():
-			return r, nil
-		case <-time.After(300 * time.Millisecond):
+		if last := o.res; last != nil {
+			r.Finished, r.OK, r.At, r.Copied, r.Errors = true, last.OK, last.Finished, last.Copied, last.Errors
 		}
+		return r, nil
 	}
-	if last := store.LoadState().LastBackup; last != nil && !last.Finished.Before(started.Add(-time.Second)) {
-		r.Finished, r.OK, r.At, r.Copied, r.Errors = true, last.OK, last.Finished, last.Copied, last.Errors
-	}
-	return r, nil
-}
-
-// backupHeadless runs a backup for the --api helper, which has no window
-// to report progress to.
-func (a *App) backupHeadless() error {
-	a.mu.Lock()
-	if a.backingUp {
-		a.mu.Unlock()
-		return errors.New("a backup is already running")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.backingUp, a.cancel = true, cancel
-	a.mu.Unlock()
-	go func() {
-		defer func() {
-			a.mu.Lock()
-			a.backingUp, a.cancel = false, nil
-			a.mu.Unlock()
-			cancel()
-		}()
-		if _, err := runBackup(ctx, nil, nil); err != nil {
-			logx.Printf("api: backup: %v", err)
-		}
-	}()
-	return nil
 }
 
 func (b appBackend) conflicts(id string) ([]conflict.Conflict, error) { return b.a.Conflicts(id) }

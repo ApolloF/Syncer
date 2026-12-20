@@ -57,9 +57,26 @@ type cliCommand struct {
 	min, max int
 	flags    map[string]bool
 	params   func(in cliInput) (any, error)
+	// bare is the method used instead when no arguments are given ("": the
+	// same one).
+	bare string
 }
 
 func idParams(in cliInput) (any, error) { return map[string]any{"id": in.args[0]}, nil }
+
+// oneOf returns which of two flags was given (def when neither), and fails
+// when both were.
+func oneOf(in cliInput, a, b, def string) (string, error) {
+	switch {
+	case in.has(a) && in.has(b):
+		return "", fmt.Errorf("give --%s or --%s, not both", a, b)
+	case in.has(a):
+		return a, nil
+	case in.has(b):
+		return b, nil
+	}
+	return def, nil
+}
 
 func onOffParams(in cliInput) (any, error) {
 	switch strings.ToLower(in.args[1]) {
@@ -76,6 +93,8 @@ var cliCommands = []cliCommand{
 		about: "Syncer's state: Syncthing, the pause, the last backup"},
 	{name: "folders", method: "games",
 		about: "every save folder Syncer looks after, with its id"},
+	{name: "waiting", method: "waiting",
+		about: "folders your other PCs share that aren't synced here yet, with their id"},
 	{name: "suggestions", usage: "[--refresh]", method: "suggestions", flags: map[string]bool{"refresh": false},
 		about:  "save folders found on this PC that aren't added yet (--refresh: update the game database first)",
 		params: func(in cliInput) (any, error) { return map[string]any{"refresh": in.has("refresh")}, nil }},
@@ -88,6 +107,25 @@ var cliCommands = []cliCommand{
 				return nil, err
 			}
 			return map[string]any{"label": in.flags["label"], "path": p, "sync": !in.has("backup-only")}, nil
+		}},
+	{name: "folder accept", usage: "<waiting-id> [<path>] [--replace | --merge]", method: "acceptWaiting", min: 1, max: 2,
+		flags: map[string]bool{"replace": false, "merge": false},
+		about: "sync a folder another PC shares (see waiting) here. Files already there: --replace keeps them as a " +
+			"restore point and takes the other PC's saves; --merge syncs both",
+		params: func(in cliInput) (any, error) {
+			mode, err := oneOf(in, "replace", "merge", "")
+			if err != nil {
+				return nil, err
+			}
+			p := map[string]any{"id": in.args[0], "mode": mode}
+			if len(in.args) > 1 {
+				path, err := in.path(1)
+				if err != nil {
+					return nil, err
+				}
+				p["path"] = path
+			}
+			return p, nil
 		}},
 	{name: "folder remove", usage: "<id>", method: "removeFolder", min: 1, max: 1, params: idParams,
 		about: "stop syncing and backing up a folder on this PC; its saves and its backup stay"},
@@ -119,11 +157,17 @@ var cliCommands = []cliCommand{
 		params: func(in cliInput) (any, error) {
 			return map[string]any{"ids": in.args, "timeoutMs": (2 * time.Minute).Milliseconds()}, nil
 		}},
-	{name: "backup", usage: "[--wait]", method: "backupNow", flags: map[string]bool{"wait": false},
-		about: "back up now (--wait: until the backup has finished)",
+	{name: "backup", usage: "[<id>...] [--wait]", method: "backupNow", max: -1, flags: map[string]bool{"wait": false},
+		about: "back up now: every folder, or the ones given (--wait: until the backup has finished)",
 		params: func(in cliInput) (any, error) {
-			return map[string]any{"wait": in.has("wait"), "timeoutMs": (30 * time.Minute).Milliseconds()}, nil
+			p := map[string]any{"wait": in.has("wait"), "timeoutMs": (30 * time.Minute).Milliseconds()}
+			if len(in.args) > 0 {
+				p["ids"] = in.args
+			}
+			return p, nil
 		}},
+	{name: "snapshot", usage: "<id>", method: "snapshot", min: 1, max: 1, params: idParams,
+		about: "save every file of a folder as a restore point now, to go back to with restore --point"},
 	{name: "restore-points", usage: "<id>", method: "restorePoints", min: 1, max: 1, params: idParams,
 		about: "a folder's restore points, newest first"},
 	{name: "restore", usage: "<id> [--point <unix>]", method: "restore", min: 1, max: 1, flags: map[string]bool{"point": true},
@@ -138,6 +182,57 @@ var cliCommands = []cliCommand{
 				p["point"] = n
 			}
 			return p, nil
+		}},
+	{name: "get-newer", usage: "<id>", method: "getNewer", min: 1, max: 1, params: idParams,
+		about: "take a newer save another PC backed up (folders shows newerOn) into this PC's folder"},
+	{name: "conflicts", usage: "[<id>]", method: "conflicts", bare: "allConflicts", max: 1,
+		about: "unresolved conflicts: two versions of a save, of one folder or of every folder",
+		params: func(in cliInput) (any, error) {
+			if len(in.args) == 0 {
+				return nil, nil
+			}
+			return map[string]any{"id": in.args[0]}, nil
+		}},
+	{name: "resolve", usage: "<id> <copy> --keep-local | --use-copy", method: "resolveConflict", min: 2, max: 2,
+		flags: map[string]bool{"keep-local": false, "use-copy": false},
+		about: "settle a conflict: keep the current file or use the conflict copy (copy as conflicts lists it); the other version goes to the history",
+		params: func(in cliInput) (any, error) {
+			which, err := oneOf(in, "keep-local", "use-copy", "")
+			if err != nil {
+				return nil, err
+			}
+			if which == "" {
+				return nil, errors.New("say which version stays: --keep-local or --use-copy")
+			}
+			return map[string]any{"id": in.args[0], "copy": in.args[1], "useCopy": which == "use-copy"}, nil
+		}},
+	{name: "accounts", method: "accounts",
+		about: "the accounts, who plays on this PC and the games with separate saves"},
+	{name: "account switch", usage: "<id|name>", method: "switchAccount", min: 1, max: 1, params: idParams,
+		about: "switch who plays on this PC: their saves of every separated game are put in place"},
+	{name: "account split", usage: "<folder-id> --owner <id|name> [--copy-to-others | --empty-others]", method: "splitGame", min: 1, max: 1,
+		flags: map[string]bool{"owner": true, "copy-to-others": false, "empty-others": false},
+		about: "give every account its own saves of a game (now --owner's); the others start with a copy " +
+			"(the default) or with none (--empty-others)",
+		params: func(in cliInput) (any, error) {
+			if in.flags["owner"] == "" {
+				return nil, errors.New("say whose saves these are: --owner <id|name>")
+			}
+			others, err := oneOf(in, "copy-to-others", "empty-others", "copy-to-others")
+			if err != nil {
+				return nil, err
+			}
+			give := map[string]string{"copy-to-others": "copy", "empty-others": "empty"}[others]
+			return map[string]any{"id": in.args[0], "owner": in.flags["owner"], "others": give}, nil
+		}},
+	{name: "account merge", usage: "<game-id> --keep <id|name>", method: "mergeGame", min: 1, max: 1,
+		flags: map[string]bool{"keep": true},
+		about: "share a separated game again, with --keep's saves; everyone's saves are kept as restore points first",
+		params: func(in cliInput) (any, error) {
+			if in.flags["keep"] == "" {
+				return nil, errors.New("say whose saves to keep: --keep <id|name>")
+			}
+			return map[string]any{"game": in.args[0], "keep": in.flags["keep"]}, nil
 		}},
 	{name: "help", about: "this list"},
 }
@@ -173,7 +268,10 @@ func parseCLI(argv []string, cwd string) (*cliCommand, cliInput, error) {
 	}
 	if cmd == nil {
 		if len(argv) > 0 && strings.EqualFold(argv[0], "folder") {
-			return nil, in, errors.New("folder needs one of: add, remove, skip, sync, backup")
+			return nil, in, errors.New("folder needs one of: add, accept, remove, skip, sync, backup")
+		}
+		if len(argv) > 0 && strings.EqualFold(argv[0], "account") {
+			return nil, in, errors.New("account needs one of: switch, split, merge")
 		}
 		return nil, in, fmt.Errorf("unknown command %q", strings.Join(argv, " "))
 	}
@@ -216,7 +314,7 @@ func cliHelp() string {
 	for _, c := range cliCommands {
 		lines = append(lines, [2]string{strings.TrimSpace(c.name + " " + c.usage), c.about})
 	}
-	lines = append(lines, [2]string{"call <method> [json]", "send one API method as it is (docs/api.md)"})
+	lines = append(lines, [2]string{"call <method> [json | --stdin]", "send one API method as it is (docs/api.md); --stdin reads the JSON params from standard input"})
 	width := 0
 	for _, l := range lines {
 		width = max(width, len(l[0]))
@@ -226,8 +324,10 @@ func cliHelp() string {
 	for _, l := range lines {
 		fmt.Fprintf(&sb, "  %-*s  %s\n", width, l[0], l[1])
 	}
-	sb.WriteString("\n<id> is a folder's id from \"folders\". Durations: 90m, 2h30m, 7d or seconds.\n")
-	sb.WriteString("--timeout: how long to wait for Syncer (default 2m; 35m for folder add, sync, backup and restore).\n")
+	sb.WriteString("\n<id> is a folder's id from \"folders\", <waiting-id> one from \"waiting\". An account is its id or its name.\n")
+	sb.WriteString("Durations: 90m, 2h30m, 7d or seconds.\n")
+	sb.WriteString("--timeout: how long to wait for Syncer (default 2m; 35m for folder add, folder accept, sync, backup, snapshot,\n")
+	sb.WriteString("restore, get-newer and the account commands).\n")
 	sb.WriteString("Output is JSON. Exit codes: 0 done, 1 failed, 2 wrong command, 3 Syncer unavailable or switched off.\n")
 	return sb.String()
 }
@@ -262,6 +362,8 @@ func (s *apiServer) cli(ctx context.Context, ac *apiConn, raw json.RawMessage) (
 		res = cliHelp()
 	case cmd.method == "syncNow" && len(in.args) == 0:
 		res, rerr = s.syncAll(ctx)
+	case cmd.bare != "" && len(in.args) == 0:
+		res, rerr = s.call(ctx, ac, cmd.bare, nil)
 	default:
 		var params any
 		if cmd.params != nil {

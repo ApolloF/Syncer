@@ -17,6 +17,7 @@ export const ui = $state({
   tick: 0, // bumps on every backend "changed" event so views can refetch
   gamesAdded: 0, // bumps when games were added automatically
   focus: '', // id of a folder to scroll to and highlight on its page
+  busy: null as app.Busy | null, // an account switch (or the like) running right now, and what it is at
 })
 
 let seq = 0
@@ -41,7 +42,10 @@ export async function attempt<T>(fn: () => Promise<T>, okText?: string): Promise
 }
 
 export async function refresh() {
-  try { ui.overview = await Overview() } catch { /* backend not ready yet */ }
+  try {
+    ui.overview = await Overview()
+    ui.busy = ui.overview?.busy ?? null
+  } catch { /* backend not ready yet */ }
   await refreshAccounts()
 }
 
@@ -86,6 +90,11 @@ export function init() {
   EventsOn('toast', (t: string) => toast(t, 'ok'))
   EventsOn('toast:error', (t: string) => toast(t, 'err'))
   EventsOn('games:added', () => { ui.gamesAdded++ })
+  EventsOn('busy', (b: app.Busy | null) => {
+    const ended = ui.busy && !b
+    ui.busy = b ?? null
+    if (ended) refresh()
+  })
   refresher.start()
   WindowHidden().then(h => { if (h && !told) refresher.shown(false) }, () => {})
 }

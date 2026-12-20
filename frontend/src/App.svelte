@@ -29,6 +29,8 @@
   const me = $derived(accts?.accounts?.find(a => a.id === accts.active))
   let picker = $state(false)
   let switching = $state(false)
+  // What a switch (here or from the command line) is doing right now.
+  const busyText = $derived(ui.busy?.detail || (switching ? 'Switching…' : ''))
   async function switchTo(id: string) {
     picker = false
     if (id === accts?.active) return
@@ -81,11 +83,11 @@
     </nav>
     {#if accts && accts.accounts?.length}
       <div class="who">
-        <button class="nav" title="Who's playing on this PC" disabled={switching} aria-haspopup="menu" aria-expanded={picker}
+        <button class="nav" title={busyText || "Who's playing on this PC"} disabled={switching || !!ui.busy} aria-haspopup="menu" aria-expanded={picker}
           onclick={() => (picker = !picker)}>
           <span class="adot" style="background:{me?.color || 'var(--muted)'}"></span>
-          <span class="grow ellipsis">{switching ? 'Switching…' : me?.name ?? 'Choose account'}</span>
-          <Icon name="chevron" size={14} />
+          <span class="grow ellipsis" aria-live="polite">{busyText || (me?.name ?? 'Choose account')}</span>
+          {#if busyText}<Icon name="refresh" size={14} class="spin" />{:else}<Icon name="chevron" size={14} />{/if}
         </button>
         {#if picker}
           <div class="menu card" role="menu" transition:fly={{ y: 6, duration: 120 }}>

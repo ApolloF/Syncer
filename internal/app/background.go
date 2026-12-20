@@ -143,6 +143,13 @@ func cachedInstalled() *discover.Installed { return discover.CachedInstalled(tim
 
 // runBackup backs up every enabled folder and records the result.
 func runBackup(ctx context.Context, onProg func(backup.Progress), pause func(context.Context)) (*store.BackupRun, error) {
+	return runBackupOf(ctx, onProg, pause, nil)
+}
+
+// runBackupOf is runBackup for the folders in only (nil: every folder). A
+// backup of some folders isn't the last backup: only those folders' times
+// are recorded.
+func runBackupOf(ctx context.Context, onProg func(backup.Progress), pause func(context.Context), only map[string]bool) (*store.BackupRun, error) {
 	s := store.LoadSettings()
 	target, ok := backupTarget(s)
 	if !ok && googleRetired(s) {
@@ -169,9 +176,10 @@ func runBackup(ctx context.Context, onProg func(backup.Progress), pause func(con
 	if err := backup.MergeHistory(snapshotDir(), target); err != nil && !errors.Is(err, backup.ErrBusy) {
 		logx.Printf("move local restore points into the backup: %v", err)
 	}
+	wanted := func(f backup.Folder) bool { return !s.NoBackup[f.ID] && (only == nil || only[f.ID]) }
 	var fs []backup.Folder
 	for _, f := range all {
-		if !s.NoBackup[f.ID] {
+		if wanted(f) {
 			fs = append(fs, f)
 		}
 	}
@@ -185,7 +193,7 @@ func runBackup(ctx context.Context, onProg func(backup.Progress), pause func(con
 		}
 		var out []backup.Folder
 		for _, f := range all {
-			if !s.NoBackup[f.ID] {
+			if wanted(f) {
 				out = append(out, f)
 			}
 		}
@@ -193,7 +201,7 @@ func runBackup(ctx context.Context, onProg func(backup.Progress), pause func(con
 	}
 	res, err := backup.Run(ctx, fs, backup.Options{Target: target, KeepDays: s.KeepDays, OnProg: onProg, Pause: pause, List: relist, Device: myDevice()})
 	if err != nil {
-		if !errors.Is(err, backup.ErrBusy) {
+		if !errors.Is(err, backup.ErrBusy) && only == nil {
 			record(&store.BackupRun{Started: time.Now(), Finished: time.Now(), Target: target, Errors: []string{err.Error()}})
 		}
 		return nil, err
@@ -206,6 +214,11 @@ func runBackup(ctx context.Context, onProg func(backup.Progress), pause func(con
 	if err := googleSync(ctx, 0); err != nil {
 		res.Errors = append(res.Errors, "upload to Google Drive: "+err.Error())
 		res.OK = false
+	}
+	if only != nil {
+		store.UpdateState(func(st *store.State) { recordFolders(st, res) })
+		logx.Printf("backup of %d folder(s) finished: %d copied, %d errors", len(only), res.Copied, len(res.Errors))
+		return res, nil
 	}
 	record(res)
 	logx.Printf("backup finished: %d copied, %d versioned, %d errors → %s", res.Copied, res.Versions, len(res.Errors), target)
