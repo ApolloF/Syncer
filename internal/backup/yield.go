@@ -89,8 +89,9 @@ func Yieldable(ctx context.Context) (yctx context.Context, stop func()) {
 		cancel(ErrYielded)
 		return yctx, func() {}
 	}
+	poll := yieldPoll // read here: the goroutine may start after a test restores it
 	go func() {
-		t := time.NewTicker(yieldPoll)
+		t := time.NewTicker(poll)
 		defer t.Stop()
 		for {
 			select {
