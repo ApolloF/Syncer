@@ -172,7 +172,7 @@ jobs:
       - name: Draft release
         # A draft: the owner smoke-tests the assets and publishes by hand (see
         # RELEASING.md). A tag with a "-" (v1.2.0-rc1) is a pre-release.
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
